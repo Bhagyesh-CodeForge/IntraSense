@@ -20,6 +20,10 @@ export default function MobilityMap() {
   const popupRef = useRef<Popup | null>(null)
   const [corridorsVisible, setCorridorsVisible] = useState(true)
   const [vehiclesVisible, setVehiclesVisible] = useState(true)
+  const corridorsVisibleRef = useRef(corridorsVisible)
+  const vehiclesVisibleRef = useRef(vehiclesVisible)
+  corridorsVisibleRef.current = corridorsVisible
+  vehiclesVisibleRef.current = vehiclesVisible
 
   useEffect(() => {
     if (!mapElement.current) return
@@ -57,25 +61,34 @@ export default function MobilityMap() {
       const identifier = typeof properties.identifier === 'string' ? properties.identifier : 'Sample vehicle'
       const vehicleType = typeof properties.vehicleType === 'string' ? properties.vehicleType : 'Illustrative vehicle'
       popupRef.current?.remove()
+      const content = document.createElement('div')
+      content.style.font = '13px/1.5 system-ui, sans-serif'
+      const type = document.createElement('strong')
+      type.textContent = vehicleType
+      const details = document.createElement('span')
+      details.textContent = `${identifier} - Illustrative sample`
+      content.append(type, document.createElement('br'), details)
       popupRef.current = new Popup({ offset: 12, closeButton: true })
         .setLngLat(coordinates)
-        .setHTML(`<div style="font: 13px/1.5 system-ui, sans-serif"><strong>${vehicleType}</strong><br/><span>${identifier} � Illustrative sample</span></div>`)
+        .setDOMContent(content)
         .addTo(map)
     }
 
     map.on('load', () => {
-      map.addSource(corridorSourceId, { type: 'geojson', data: illustrativeCorridors })
-      map.addLayer({
+      if (!map.getSource(corridorSourceId)) map.addSource(corridorSourceId, { type: 'geojson', data: illustrativeCorridors })
+      if (!map.getLayer(corridorLayerId)) map.addLayer({
         id: corridorLayerId,
         type: 'line',
         source: corridorSourceId,
+        layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' },
         paint: { 'line-color': '#26b5a3', 'line-width': 4, 'line-opacity': 0.88 },
       })
-      map.addSource(vehicleSourceId, { type: 'geojson', data: illustrativeVehicles })
-      map.addLayer({
+      if (!map.getSource(vehicleSourceId)) map.addSource(vehicleSourceId, { type: 'geojson', data: illustrativeVehicles })
+      if (!map.getLayer(vehicleLayerId)) map.addLayer({
         id: vehicleLayerId,
         type: 'circle',
         source: vehicleSourceId,
+        layout: { visibility: vehiclesVisibleRef.current ? 'visible' : 'none' },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 5, 15, 8],
           'circle-color': '#f59e0b',
@@ -109,6 +122,7 @@ export default function MobilityMap() {
   }, [])
 
   useEffect(() => {
+    corridorsVisibleRef.current = corridorsVisible
     const map = mapRef.current
     if (map?.getLayer(corridorLayerId)) {
       map.setLayoutProperty(corridorLayerId, 'visibility', corridorsVisible ? 'visible' : 'none')
@@ -116,6 +130,7 @@ export default function MobilityMap() {
   }, [corridorsVisible])
 
   useEffect(() => {
+    vehiclesVisibleRef.current = vehiclesVisible
     const map = mapRef.current
     if (map?.getLayer(vehicleLayerId)) {
       map.setLayoutProperty(vehicleLayerId, 'visibility', vehiclesVisible ? 'visible' : 'none')
