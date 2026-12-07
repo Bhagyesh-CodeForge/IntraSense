@@ -53,3 +53,11 @@ docker compose -p intrasense-db down
 ```
 
 The named `postgres_data` volume persists the database across container restarts and `docker compose down`. Do not remove the volume when stopping the service.
+
+Open a PostgreSQL shell with:
+
+```powershell
+docker compose -p intrasense-db exec db psql -U intrasense -d intrasense
+```
+
+`docker compose -p intrasense-db down -v` removes the named volume and permanently deletes its database data.

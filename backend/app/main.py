@@ -2,9 +2,17 @@
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 
 from app.api.v1 import router as v1_router
 from app.core.config import settings
+from app.db.session import engine
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    yield
+    await engine.dispose()
 
 app = FastAPI(
     title=settings.app_name,
@@ -13,6 +21,7 @@ app = FastAPI(
         "urban mobility intelligence platform."
     ),
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
