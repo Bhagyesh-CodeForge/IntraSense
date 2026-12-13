@@ -2,7 +2,7 @@
 
 Minimal FastAPI foundation for the INTRASENSE urban mobility intelligence platform. The health endpoint reports only that the API process responds; it does not check external services.
 
-The backend uses SQLAlchemy's async engine/session layer and Alembic. No application models, tables, or migrations are defined yet.
+The backend uses SQLAlchemy's async engine/session layer and Alembic. Application models cover anonymous devices, trips, GPS pings, and location-based commuter reports.
 
 ## Requirements
 
@@ -65,7 +65,30 @@ Alembic reads `DATABASE_URL` from `backend/.env`. From `backend/`, inspect the c
 alembic current
 ```
 
-Create future migration revisions with `alembic revision -m "description"` and apply them with `alembic upgrade head`. No application migration exists yet. Future PostgreSQL specific operations such as extension setup, PostGIS indexes, and TimescaleDB hypertable policies can use `op.execute()` with parameterized SQL or Alembic custom operations. Check extension existence before creating extensions in migrations.
+Inspect migration history and discover the initial revision with:
+
+```bash
+alembic heads
+alembic history
+alembic revision --autogenerate -m "describe the next change"
+```
+
+Apply the initial schema from `backend/`:
+
+```bash
+alembic upgrade head
+```
+
+The initial revision is `1fc6a2d7b8e4`. It creates the `devices`, `trips`, `pings`, and `reports` tables, checks for and enables PostGIS and TimescaleDB, and converts `pings` into a hypertable partitioned by `timestamp`.
+
+Verify the extensions and spatial columns:
+
+```bash
+docker exec intrasense-db-db-1 psql -U intrasense -d intrasense -c "SELECT extname FROM pg_extension WHERE extname IN ('postgis','timescaledb') ORDER BY extname;"
+docker exec intrasense-db-db-1 psql -U intrasense -d intrasense -c "SELECT f_table_name, f_geometry_column, type, srid FROM geometry_columns WHERE f_table_schema = 'public' AND f_table_name IN ('pings','reports') ORDER BY f_table_name;"
+docker exec intrasense-db-db-1 psql -U intrasense -d intrasense -c "SELECT hypertable_schema, hypertable_name, num_dimensions FROM timescaledb_information.hypertables WHERE hypertable_name = 'pings';"
+docker exec intrasense-db-db-1 psql -U intrasense -d intrasense -c "SELECT dimension_number, column_name FROM timescaledb_information.dimensions WHERE hypertable_name = 'pings';"
+```
 
 ## Endpoint
 

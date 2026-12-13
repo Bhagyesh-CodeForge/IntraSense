@@ -6,3 +6,4 @@ asyncpg>=0.29,<1.0
 alembic>=1.13,<2.0
 httpx>=0.28,<1.0
 pytest>=8.3,<9.0
+geoalchemy2>=0.15,<1.0
