@@ -1,0 +1,89 @@
+"""Prepare completed-trip data for the external ML package."""
+
+import math
+from datetime import timezone
+from typing import Iterable
+
+
+def _distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    earth_radius_m = 6_371_000
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    delta_phi = phi2 - phi1
+    delta_lambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(delta_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
+    )
+    return 2 * earth_radius_m * math.asin(min(1.0, math.sqrt(a)))
+
+
+def trim_trip_edges(
+    pings: list[dict],
+    trim_distance_m: float = 200.0,
+) -> list[dict]:
+    """Remove the first and last 200 metres of an ordered trajectory."""
+    ordered = sorted(pings, key=lambda ping: ping["timestamp"])
+    if len(ordered) < 2:
+        return []
+
+    start_index = 0
+    cumulative = 0.0
+    for index in range(1, len(ordered)):
+        cumulative += _distance_m(
+            ordered[index - 1]["lat"],
+            ordered[index - 1]["lon"],
+            ordered[index]["lat"],
+            ordered[index]["lon"],
+        )
+        if cumulative >= trim_distance_m:
+            start_index = index
+            break
+
+    end_index = len(ordered) - 1
+    cumulative = 0.0
+    for index in range(len(ordered) - 1, 0, -1):
+        cumulative += _distance_m(
+            ordered[index]["lat"],
+            ordered[index]["lon"],
+            ordered[index - 1]["lat"],
+            ordered[index - 1]["lon"],
+        )
+        if cumulative >= trim_distance_m:
+            end_index = index - 1
+            break
+
+    if start_index > end_index:
+        return []
+    return ordered[start_index : end_index + 1]
+
+
+def build_ml_payload(
+    anon_id: str,
+    trip_id: str,
+    vehicle_type: str,
+    pings: Iterable[dict],
+) -> list[dict]:
+    """Map stored rows to the ML integration contract."""
+    payload = []
+    for ping in pings:
+        timestamp = ping["timestamp"]
+        if timestamp.tzinfo is not None:
+            timestamp = timestamp.astimezone(timezone.utc)
+        payload.append(
+            {
+                "anon_id": anon_id,
+                "trip_id": trip_id,
+                "vehicle_type": vehicle_type,
+                "timestamp": timestamp.isoformat(),
+                "lat": ping["lat"],
+                "lon": ping["lon"],
+                "speed_kmh": ping["speed_kmh"],
+                "heading": ping.get("heading"),
+                "accuracy_m": ping.get("accuracy_m"),
+                "passenger_load": ping.get("passenger_load"),
+                "road_segment_id": ping.get("road_segment_id"),
+                "free_flow_speed_kmh": ping.get("free_flow_speed_kmh"),
+                "event_type": ping.get("event_type"),
+            }
+        )
+    return payload

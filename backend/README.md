@@ -80,6 +80,7 @@ alembic upgrade head
 ```
 
 The initial revision is `1fc6a2d7b8e4`. It creates the `devices`, `trips`, `pings`, and `reports` tables, checks for and enables PostGIS and TimescaleDB, and converts `pings` into a hypertable partitioned by `timestamp`.
+The follow-up revision is `7e2b4c1a9d5f`. It adds bearer-token hashes and revocation state to devices and creates consent records.
 
 Verify the extensions and spatial columns:
 
@@ -96,5 +97,56 @@ docker exec intrasense-db-db-1 psql -U intrasense -d intrasense -c "SELECT dimen
 | --- | --- | --- |
 | `GET` | `/api/v1/health` | `{"status":"ok"}` |
 | `GET` | `/api/v1/health/database` | `{"status":"ok"}` or HTTP 503 |
+| `POST` | `/api/v1/trips/start` | Create an anonymous identity and active trip |
+| `POST` | `/api/v1/ingest/pings` | Insert an authenticated batch of GPS pings |
+| `POST` | `/api/v1/trips/end` | Complete a trip and queue ML processing |
+
+### Anonymous trip flow
+
+1. Send explicit consent and a supported vehicle type to start a trip:
+
+```json
+{"vehicle_type":"shared_auto","consent":true}
+```
+
+The response contains an `anon_id`, `trip_id`, and `access_token`. Store the token only in the contributor client.
+
+2. Send subsequent requests with `Authorization: Bearer <access_token>`.
+
+Ping example:
+
+```json
+{
+  "trip_id": "00000000-0000-0000-0000-000000000000",
+  "pings": [{
+    "ping_id": "11111111-1111-1111-1111-111111111111",
+    "timestamp": "2026-12-14T10:00:05Z",
+    "lat": 18.5204,
+    "lon": 73.8567,
+    "speed_kmh": 24.5,
+    "heading": 180,
+    "accuracy_m": 8,
+    "passenger_load": "half",
+    "event_type": null
+  }]
+}
+```
+
+End-trip example:
+
+```json
+{
+  "trip_id": "00000000-0000-0000-0000-000000000000",
+  "ended_at": "2026-12-14T10:45:00Z"
+}
+```
+
+Anonymous identities rotate after 24 hours. Only a SHA-256 hash of the bearer token is stored. Consent is recorded in `consent_records`.
+
+### Privacy and ML boundary
+
+Raw pings remain in PostGIS storage. Before ML processing, the completed-trip Celery task sorts pings by timestamp and removes the first and last 200 metres, then maps fields to the agreed ML DataFrame contract. The default Celery broker/result backend is process-local memory; no Redis dependency is introduced. No ML package or ML output model is invented in this milestone.
+
+The project resources do not specify a retention duration, so automated data retention is not introduced.
 
 CORS origins are configured with `ALLOWED_CORS_ORIGINS` as a JSON array. Development defaults allow the Vite origins `http://localhost:5173` and `http://127.0.0.1:5173`.

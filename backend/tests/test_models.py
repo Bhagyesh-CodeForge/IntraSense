@@ -3,7 +3,7 @@
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from geoalchemy2.types import Geometry
-from app.models import Base, Device, Ping, Report, Trip
+from app.models import Base, ConsentRecord, Device, Ping, Report, Trip
 
 
 def test_application_metadata_contains_foundation_tables() -> None:
@@ -12,6 +12,7 @@ def test_application_metadata_contains_foundation_tables() -> None:
         "trips",
         "pings",
         "reports",
+        "consent_records",
     }
 
 
@@ -61,4 +62,4 @@ def test_alembic_initial_revision_is_discoverable() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     heads = script.get_heads()
 
-    assert heads == ["1fc6a2d7b8e4"]
+    assert heads == ["7e2b4c1a9d5f"]
