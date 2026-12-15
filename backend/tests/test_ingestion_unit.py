@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from app.api.v1.schemas import EndTripRequest, IngestPingsRequest, StartTripRequest
 from app.ml.adapter import build_ml_payload, trim_trip_edges
+import app.core.tasks as tasks
 
 
 def test_start_request_accepts_consent_and_supported_vehicle() -> None:
@@ -75,3 +76,142 @@ def test_ml_payload_uses_contract_field_names_and_utc() -> None:
         "road_segment_id", "free_flow_speed_kmh", "event_type",
     }
     assert payload[0]["timestamp"].endswith("+00:00")
+
+
+def test_completed_trip_task_invokes_run_pipeline_with_synthetic_metadata(
+    monkeypatch,
+) -> None:
+    start = datetime.now(timezone.utc)
+    rows = [
+        {
+            "timestamp": start + timedelta(seconds=i * 10),
+            "lat": 18.5 + i * 0.001,
+            "lon": 73.85,
+            "speed_kmh": 20,
+            "heading": 180,
+            "accuracy_m": 8,
+            "passenger_load": None,
+            "road_segment_id": None,
+            "free_flow_speed_kmh": None,
+            "event_type": None,
+        }
+        for i in range(6)
+    ]
+    captured = {}
+
+    def fake_run_pipeline(pings, formal_stops=None, artifact_dir="artifacts",
+                          train_model=True):
+        captured["columns"] = set(pings.columns)
+        captured["train_model"] = train_model
+        captured["row_count"] = len(pings)
+        return {
+            "metadata": {
+                "synthetic_prototype": True,
+                "trip_count": 1,
+            },
+            "clean_pings": [{}] * 6,
+            "stop_events": [],
+            "stops": [],
+            "routes": [],
+            "trip_route_assignments": [],
+            "demand_hourly": [],
+            "congestion_segments": [],
+            "anomalies": [],
+            "gap_analysis": [],
+            "insights": [],
+            "forecast_training": {"status": "not_requested"},
+        }
+
+    monkeypatch.setattr(tasks, "run_pipeline", fake_run_pipeline)
+    summary = tasks._execute_ml_pipeline(
+        str(uuid4()),
+        "anon-test",
+        "shared_auto",
+        rows,
+    )
+
+    assert captured["train_model"] is False
+    assert captured["row_count"] > 0
+    assert {"anon_id", "trip_id", "vehicle_type", "timestamp",
+            "lat", "lon", "speed_kmh"} <= captured["columns"]
+    assert summary["processing_status"] == "completed"
+    assert summary["metadata"]["synthetic_prototype"] is True
+    assert summary["output_collection_counts"]["clean_pings"] == 6
+    assert summary["output_collection_counts"]["routes"] == 0
+
+
+def test_completed_trip_task_skips_empty_trimmed_payload(monkeypatch) -> None:
+    def unexpected_run_pipeline(*args, **kwargs):
+        raise AssertionError("run_pipeline must not run")
+
+    monkeypatch.setattr(tasks, "run_pipeline", unexpected_run_pipeline)
+    summary = tasks._execute_ml_pipeline(
+        str(uuid4()),
+        "anon-test",
+        "shared_auto",
+        [],
+    )
+
+    assert summary["processing_status"] == "skipped"
+    assert summary["ml_ping_count"] == 0
+    assert summary["output_collection_counts"] == {}
+
+
+def test_completed_trip_task_reports_pipeline_failure(monkeypatch, caplog) -> None:
+    start = datetime.now(timezone.utc)
+    rows = [
+        {
+            "timestamp": start + timedelta(seconds=i * 10),
+            "lat": 18.5 + i * 0.001,
+            "lon": 73.85,
+            "speed_kmh": 20,
+            "heading": None,
+            "accuracy_m": None,
+            "passenger_load": None,
+            "road_segment_id": None,
+            "free_flow_speed_kmh": None,
+            "event_type": None,
+        }
+        for i in range(6)
+    ]
+
+    def failing_run_pipeline(*args, **kwargs):
+        raise RuntimeError("pipeline test failure")
+
+    monkeypatch.setattr(tasks, "run_pipeline", failing_run_pipeline)
+    trip_id = str(uuid4())
+    with pytest.raises(tasks.MLProcessingError) as exc_info:
+        tasks._execute_ml_pipeline(
+            trip_id,
+            "anon-test",
+            "shared_auto",
+            rows,
+        )
+
+    assert exc_info.value.trip_id == trip_id
+    assert exc_info.value.original_type == "RuntimeError"
+    assert trip_id in caplog.text
+
+
+def test_completed_trip_celery_retry_configuration() -> None:
+    task = tasks.process_completed_trip
+
+    assert task.max_retries == 3
+    assert task.retry_backoff is True
+    assert task.retry_backoff_max == 60
+    assert task.retry_jitter is True
+    assert tasks.MLProcessingError in task.autoretry_for
+
+
+def test_completed_trip_retry_exhaustion_is_celery_failure(monkeypatch) -> None:
+    async def failing_async_task(trip_id: str) -> dict:
+        raise tasks.MLProcessingError(trip_id, RuntimeError("pipeline failed"))
+
+    monkeypatch.setattr(tasks, "_process_completed_trip", failing_async_task)
+    trip_id = str(uuid4())
+
+    result = tasks.process_completed_trip.apply(args=[trip_id])
+
+    assert result.failed()
+    assert isinstance(result.result, RuntimeError)
+    assert trip_id in str(result.result)
