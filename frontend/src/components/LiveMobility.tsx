@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Activity } from 'lucide-react'
 import LiveMobilityMap from './LiveMobilityMap'
 import { sampleVehicleDetails, type Area, type VehicleType } from '../data/maps/liveMobilitySamples'
+import { MobilityAreaFilter, MobilityVehicleFilter, type MobilityVehicleOption } from './MobilityFilters'
 import './LiveMobility.css'
 
-const vehicleTypes: { name: VehicleType; color: string }[] = [
+const vehicleTypes: (MobilityVehicleOption & { name: VehicleType })[] = [
   { name: 'Shared auto', color: 'slate' },
   { name: 'E-rickshaw', color: 'teal' },
   { name: 'Minibus', color: 'indigo' },
@@ -41,22 +42,8 @@ export default function LiveMobility({ search }: { search: string }) {
         </section>
 
         <section className="lm-filter-bar" aria-label="Sample vehicle filters">
-          <div className="lm-area-filter">
-            <label htmlFor="lm-area">Geographic Area</label>
-            <select id="lm-area" value={area} onChange={event => setArea(event.target.value as Area)}>
-              {Object.entries(areaLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </div>
-          <div className="lm-vehicle-filters">
-            <span className="lm-filter-label">Vehicle Type:</span>
-            {vehicleTypes.map(({ name, color }) => <button
-              type="button"
-              key={name}
-              aria-pressed={enabledTypes.includes(name)}
-              className={`lm-filter-pill lm-filter-${color}${enabledTypes.includes(name) ? '' : ' lm-filter-disabled'}`}
-              onClick={() => toggleType(name)}
-            ><i />{name}</button>)}
-          </div>
+          <MobilityAreaFilter id="lm-area" value={area} options={Object.entries(areaLabels).map(([value, label]) => ({ value, label }))} onChange={value => setArea(value as Area)} />
+          <MobilityVehicleFilter options={vehicleTypes} selected={enabledTypes} onToggle={toggleType} />
         </section>
 
         <section className="lm-map-layout" aria-label="Illustrative map and selected sample vehicle">

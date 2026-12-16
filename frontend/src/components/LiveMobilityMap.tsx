@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Layers, LocateFixed, Minus, Plus } from 'lucide-react'
 import { AttributionControl, Map as MapLibreMap, Marker, setWorkerUrl } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { illustrativeCorridors } from '../data/maps/illustrativeCorridors'
 import { illustrativeVehicles, type IllustrativeVehicleProperties } from '../data/maps/illustrativeVehicles'
 import { sampleVehicleDetails, type Area, type VehicleType } from '../data/maps/liveMobilitySamples'
+import MobilityMapControls from './MobilityMapControls'
+import './LiveMobility.css'
 
 setWorkerUrl(workerUrl)
 
@@ -187,12 +188,7 @@ export default function LiveMobilityMap({
       <span className="lm-map-sample-title">ILLUSTRATIVE SAMPLE DATA</span>
       <span>Not live · Not verified routes</span>
     </div>
-    <div className="lm-map-controls" aria-label="Map controls">
-      <button type="button" onClick={() => zoom(1)} aria-label="Zoom in"><Plus size={18} /></button>
-      <button type="button" onClick={() => zoom(-1)} aria-label="Zoom out"><Minus size={18} /></button>
-      <button type="button" onClick={resetView} aria-label="Recenter map"><LocateFixed size={17} /></button>
-      <button type="button" onClick={() => setCorridorsVisible(visible => !visible)} aria-pressed={corridorsVisible} aria-label="Toggle sample corridors"><Layers size={17} /></button>
-    </div>
+    <MobilityMapControls onZoomIn={() => zoom(1)} onZoomOut={() => zoom(-1)} onReset={resetView} onToggle={() => setCorridorsVisible(visible => !visible)} togglePressed={corridorsVisible} toggleLabel="Toggle sample corridors" />
     <div className="lm-map-legend">
       <div className="lm-eyebrow">Fleet &amp; Corridor Legend</div>
       <div className="lm-legend-items">

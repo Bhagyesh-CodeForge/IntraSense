@@ -24,6 +24,9 @@ import { kpis } from "./data/dashboard";
 import CorridorTable from "./components/CorridorTable";
 import MobilityMap from "./components/maps/MobilityMap";
 import LiveMobility from "./components/LiveMobility";
+import RouteExplorer from "./components/RouteExplorer";
+
+type Screen = "overview" | "live-mobility" | "route-explorer";
 
 const navItems: { label: string; icon: LucideIcon }[] = [
   { label: "Overview", icon: Grid2X2 },
@@ -45,8 +48,8 @@ function Sidebar({
 }: {
   open: boolean;
   onClose: () => void;
-  activeScreen: "overview" | "live-mobility";
-  onNavigate: (screen: "overview" | "live-mobility") => void;
+  activeScreen: Screen;
+  onNavigate: (screen: Screen) => void;
 }) {
   return (
     <>
@@ -90,8 +93,8 @@ function Sidebar({
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
           {navItems.map(({ label, icon: Icon }) => {
-            if (label === "Overview" || label === "Live Mobility") {
-              const screen = label === "Overview" ? "overview" : "live-mobility";
+            if (label === "Overview" || label === "Live Mobility" || label === "Route Explorer") {
+              const screen: Screen = label === "Overview" ? "overview" : label === "Live Mobility" ? "live-mobility" : "route-explorer";
               const active = activeScreen === screen;
               return (
               <button
@@ -250,8 +253,8 @@ function PlannerLayout({
   onSearchChange,
   children,
 }: {
-  activeScreen: "overview" | "live-mobility";
-  onNavigate: (screen: "overview" | "live-mobility") => void;
+  activeScreen: Screen;
+  onNavigate: (screen: Screen) => void;
   sidebarOpen: boolean;
   onCloseSidebar: () => void;
   onOpenSidebar: () => void;
@@ -438,7 +441,7 @@ function PlaceholderCard({
 function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeScreen, setActiveScreen] = useState<
-    "overview" | "live-mobility"
+    Screen
   >("overview");
   const [search, setSearch] = useState("");
   return (
@@ -451,7 +454,7 @@ function App() {
       search={search}
       onSearchChange={setSearch}
     >
-      {activeScreen === "live-mobility" ? (
+      {activeScreen === "route-explorer" ? <RouteExplorer /> : activeScreen === "live-mobility" ? (
         <LiveMobility search={search} />
       ) : (
         <>
