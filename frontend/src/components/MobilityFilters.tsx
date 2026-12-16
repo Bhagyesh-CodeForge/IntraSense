@@ -1,6 +1,6 @@
 import './LiveMobility.css'
 
-export type MobilityAreaOption = { value: string; label: string }
+export type MobilityAreaOption = { value: string; label: string; disabled?: boolean }
 export type MobilityVehicleOption = { name: string; color: 'slate' | 'teal' | 'indigo' | 'violet' }
 
 export function MobilityAreaFilter({ id, value, options, onChange }: {
@@ -12,7 +12,7 @@ export function MobilityAreaFilter({ id, value, options, onChange }: {
   return <div className="lm-area-filter">
     <label htmlFor={id}>Geographic Area</label>
     <select id={id} value={value} onChange={event => onChange(event.target.value)}>
-      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      {options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
     </select>
   </div>
 }
