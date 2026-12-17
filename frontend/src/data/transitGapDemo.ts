@@ -87,7 +87,15 @@ export function deriveGapViews(vehicleTypes: VehicleTypeId[]): GapView[] {
 
 /** Candidate gap dataset: every returned cell is strictly beyond the configured buffer. */
 export function deriveGapCandidates(vehicleTypes: VehicleTypeId[]): GapView[] {
-  return deriveGapViews(vehicleTypes).filter(zone => zone.status === 'gap' && zone.nearestDistanceM > GAP_COVERAGE_THRESHOLD_M)
+  return deriveGapViews(vehicleTypes).filter(zone => zone.eventCount > 0 && zone.status === 'gap' && zone.nearestDistanceM > GAP_COVERAGE_THRESHOLD_M)
+}
+
+/** Shared screen-level filter for the same gap-candidate records. */
+export function filterGapCandidates(candidates: GapView[], options: { areaId?: GapAreaId; priority?: GapView['priority'] | 'all' } = {}): GapView[] {
+  return candidates.filter(candidate =>
+    (!options.areaId || candidate.areaId === options.areaId) &&
+    (!options.priority || options.priority === 'all' || candidate.priority === options.priority)
+  )
 }
 
 function circlePolygon(center: [number, number], radiusMeters = GAP_COVERAGE_THRESHOLD_M): Polygon {

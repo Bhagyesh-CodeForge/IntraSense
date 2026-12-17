@@ -29,8 +29,9 @@ import DemandAnalytics from "./components/DemandAnalytics";
 import CongestionAnalysis from "./components/CongestionAnalysis";
 import StopExplorer from "./components/StopExplorer";
 import TransitGapAnalysis from "./components/TransitGapAnalysis";
+import ReportsExport from "./components/ReportsExport";
 
-type Screen = "overview" | "live-mobility" | "route-explorer" | "demand-analytics" | "congestion-analysis" | "stop-explorer" | "transit-gap-analysis";
+type Screen = "overview" | "live-mobility" | "route-explorer" | "demand-analytics" | "congestion-analysis" | "stop-explorer" | "transit-gap-analysis" | "reports-export";
 
 const navItems: { label: string; icon: LucideIcon }[] = [
   { label: "Overview", icon: Grid2X2 },
@@ -97,8 +98,8 @@ function Sidebar({
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
           {navItems.map(({ label, icon: Icon }) => {
-            if (label === "Overview" || label === "Live Mobility" || label === "Route Explorer" || label === "Demand Analytics" || label === "Congestion Analysis" || label === "Stop Explorer" || label === "Transit Gap Analysis") {
-              const screen: Screen = label === "Overview" ? "overview" : label === "Live Mobility" ? "live-mobility" : label === "Route Explorer" ? "route-explorer" : label === "Demand Analytics" ? "demand-analytics" : label === "Congestion Analysis" ? "congestion-analysis" : label === "Stop Explorer" ? "stop-explorer" : "transit-gap-analysis";
+            if (label === "Overview" || label === "Live Mobility" || label === "Route Explorer" || label === "Demand Analytics" || label === "Congestion Analysis" || label === "Stop Explorer" || label === "Transit Gap Analysis" || label === "Reports") {
+              const screen: Screen = label === "Overview" ? "overview" : label === "Live Mobility" ? "live-mobility" : label === "Route Explorer" ? "route-explorer" : label === "Demand Analytics" ? "demand-analytics" : label === "Congestion Analysis" ? "congestion-analysis" : label === "Stop Explorer" ? "stop-explorer" : label === "Transit Gap Analysis" ? "transit-gap-analysis" : "reports-export";
               const active = activeScreen === screen;
               return (
               <button
@@ -458,7 +459,7 @@ function App() {
       search={search}
       onSearchChange={setSearch}
     >
-      {activeScreen === "transit-gap-analysis" ? <TransitGapAnalysis /> : activeScreen === "stop-explorer" ? <StopExplorer /> : activeScreen === "congestion-analysis" ? <CongestionAnalysis /> : activeScreen === "demand-analytics" ? <DemandAnalytics /> : activeScreen === "route-explorer" ? <RouteExplorer /> : activeScreen === "live-mobility" ? (
+      {activeScreen === "reports-export" ? <ReportsExport /> : activeScreen === "transit-gap-analysis" ? <TransitGapAnalysis /> : activeScreen === "stop-explorer" ? <StopExplorer /> : activeScreen === "congestion-analysis" ? <CongestionAnalysis /> : activeScreen === "demand-analytics" ? <DemandAnalytics /> : activeScreen === "route-explorer" ? <RouteExplorer /> : activeScreen === "live-mobility" ? (
         <LiveMobility search={search} />
       ) : (
         <>

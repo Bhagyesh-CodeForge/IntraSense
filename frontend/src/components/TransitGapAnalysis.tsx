@@ -4,7 +4,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './TransitGapAnalysis.css'
 import { vehicleFilterOptions, vehicleTypeLabel, type VehicleTypeId } from '../data/vehicleTypes'
-import { deriveGapCandidates, gapAreaLabels, gapCellGeoJson, coverageGeoJson, stopPointGeoJson, syntheticFormalStops, GAP_COVERAGE_THRESHOLD_M, type GapView } from '../data/transitGapDemo'
+import { deriveGapCandidates, filterGapCandidates, gapAreaLabels, gapCellGeoJson, coverageGeoJson, stopPointGeoJson, syntheticFormalStops, GAP_COVERAGE_THRESHOLD_M, type GapAreaId, type GapView } from '../data/transitGapDemo'
 import { MobilityAreaFilter, MobilityVehicleFilter, type MobilityAreaOption, type MobilityVehicleOption } from './MobilityFilters'
 import MobilityMapControls from './MobilityMapControls'
 
@@ -35,9 +35,10 @@ export default function TransitGapAnalysis() {
   const mapRef = useRef<MapLibreMap | null>(null)
   const popupRef = useRef<Popup | null>(null)
 
-  const filteredZones = useMemo(() => deriveGapCandidates(vehicles).filter(zone =>
-    (area === 'all' || zone.areaId === area) && zone.eventCount > 0 && zone.nearestDistanceM > GAP_COVERAGE_THRESHOLD_M && (priority === 'all' || zone.priority.toLowerCase() === priority)
-  ), [area, vehicles, priority])
+  const filteredZones = useMemo(() => filterGapCandidates(deriveGapCandidates(vehicles), {
+    areaId: area === 'all' ? undefined : area as GapAreaId,
+    priority: priority === 'all' ? 'all' : priority[0].toUpperCase() + priority.slice(1) as GapView['priority'],
+  }), [area, vehicles, priority])
   const selected = filteredZones.find(zone => zone.id === selectedId) ?? filteredZones[0]
   const gapZones = filteredZones
   const uniqueGapAreas = new Set(gapZones.map(zone => zone.areaId)).size
