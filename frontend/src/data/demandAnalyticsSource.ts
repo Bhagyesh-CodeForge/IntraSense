@@ -1,5 +1,6 @@
 import type { DemandPipelineResult } from './demandAnalytics'
 import { getDemandAnalyticsDemo } from './demandAnalyticsDemo'
+import { isVehicleTypeId } from './vehicleTypes'
 
 export type DemandAnalyticsSource = {
   kind: 'api' | 'demo'
@@ -13,7 +14,7 @@ function isValidDemandPipeline(value: DemandPipelineResult | null | undefined): 
     typeof row.hour === 'string' && Number.isFinite(Date.parse(row.hour)) &&
     Number.isFinite(row.grid_lat) && Number.isFinite(row.grid_lon) &&
     ['pickup', 'dropoff', 'dwell_proxy'].includes(row.event_kind) &&
-    typeof row.vehicle_type === 'string' && Number.isFinite(row.event_count) && row.event_count >= 0
+    isVehicleTypeId(row.vehicle_type) && Number.isFinite(row.event_count) && row.event_count >= 0
   )
 }
 

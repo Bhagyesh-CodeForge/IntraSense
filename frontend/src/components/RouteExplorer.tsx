@@ -7,6 +7,7 @@ import './RouteExplorer.css'
 import { candidateGeoJson, candidateRoutes, type CandidateRoute } from '../data/routeExplorerSamples'
 import { MobilityAreaFilter, MobilityVehicleFilter, type MobilityAreaOption, type MobilityVehicleOption } from './MobilityFilters'
 import MobilityMapControls from './MobilityMapControls'
+import { vehicleFilterOptions, vehicleTypeLabel } from '../data/vehicleTypes'
 
 setWorkerUrl(workerUrl)
 const sourceId = 'route-explorer-candidates'
@@ -19,13 +20,7 @@ const areaOptions: MobilityAreaOption[] = [
   { value: 'Central Core', label: 'Central Core (Kothrud–Deccan)' },
   { value: 'East Corridor', label: 'East Corridor (Pune Station–Hadapsar)' },
 ]
-const vehicleOptions: MobilityVehicleOption[] = [
-  { name: 'Shared auto', color: 'slate' },
-  { name: 'E-rickshaw', color: 'teal' },
-  { name: 'Minibus', color: 'indigo' },
-  { name: 'Shuttle', color: 'violet' },
-  { name: 'Auto', color: 'slate' },
-]
+const vehicleOptions: MobilityVehicleOption[] = vehicleFilterOptions
 
 export default function RouteExplorer() {
   const [selectedId, setSelectedId] = useState('PC-01')
@@ -41,7 +36,7 @@ export default function RouteExplorer() {
   const corridorsVisibleRef = useRef(corridorsVisible)
   const visibleRoutes = useMemo(() => candidateRoutes.filter(route =>
     (area === 'all' || route.area === area) &&
-    (vehicleTypes.length === vehicleOptions.length || route.vehicles.some(type => vehicleTypes.some(selected => type.toLowerCase() === selected.toLowerCase()))) &&
+    route.vehicles.some(type => vehicleTypes.includes(type)) &&
     `${route.id} ${route.name}`.toLowerCase().includes(query.trim().toLowerCase())
   ), [area, vehicleTypes, query])
   const selected = visibleRoutes.find(route => route.id === selectedId) ?? visibleRoutes[0]
@@ -109,6 +104,6 @@ export default function RouteExplorer() {
   </div>
 }
 
-function RouteCard({route,period,active,onClick}:{route:CandidateRoute;period:'7D'|'30D';active:boolean;onClick:()=>void}) { const trips=period==='7D'?Math.round(route.trips*0.24):route.trips; return <button className={`re-route-card ${active?'active':''}`} onClick={onClick} aria-pressed={active}><span className="re-card-top"><span className="re-route-id" style={{color:route.color}}>{route.id}</span><span className="re-trip-count">{trips.toLocaleString()} sample trips</span></span><strong>{route.name}</strong><span className="re-card-meta">{route.stopCount} candidate stop clusters · {route.vehicles.join(' / ')}</span></button> }
+function RouteCard({route,period,active,onClick}:{route:CandidateRoute;period:'7D'|'30D';active:boolean;onClick:()=>void}) { const trips=period==='7D'?Math.round(route.trips*0.24):route.trips; return <button className={`re-route-card ${active?'active':''}`} onClick={onClick} aria-pressed={active}><span className="re-card-top"><span className="re-route-id" style={{color:route.color}}>{route.id}</span><span className="re-trip-count">{trips.toLocaleString()} sample trips</span></span><strong>{route.name}</strong><span className="re-card-meta">{route.stopCount} candidate stop clusters · {route.vehicles.map(vehicleTypeLabel).join(' / ')}</span></button> }
 
-function Details({route,period}:{route:CandidateRoute;period:'7D'|'30D'}) { const multiplier=period==='7D'?0.24:1; return <section className="re-details"><div className="re-detail-head"><div><span className="re-kicker">SELECTED CANDIDATE</span><h2><span>{route.id}</span> {route.name}</h2></div><span className="re-warning">Automatically Discovered Candidate Route — Not Officially Validated</span></div><div className="re-stats"><div><span>Illustrative length</span><strong>{route.lengthKm.toFixed(1)} km</strong></div><div><span>Sample trips · {period}</span><strong>{Math.round(route.trips*multiplier).toLocaleString()}</strong></div><div><span>Vehicle types</span><strong>{route.vehicles.join(' / ')}</strong></div><div><span>Candidate stop clusters</span><strong>{route.stopCount}</strong></div></div><div className="re-stops"><h3>Sequential candidate stop clusters</h3><div className="re-stop-track">{route.stops.map((stop,index)=><div className="re-stop" key={stop.name}><span className="re-stop-number">{String(index+1).padStart(2,'0')}</span><span className="re-stop-dot"/><span className="re-stop-name">{stop.name}</span><span className="re-stop-distance">{stop.distance}</span></div>)}</div><p>Illustrative stop names and distances; candidate clusters are synthetic and unvalidated.</p></div></section> }
+function Details({route,period}:{route:CandidateRoute;period:'7D'|'30D'}) { const multiplier=period==='7D'?0.24:1; return <section className="re-details"><div className="re-detail-head"><div><span className="re-kicker">SELECTED CANDIDATE</span><h2><span>{route.id}</span> {route.name}</h2></div><span className="re-warning">Automatically Discovered Candidate Route — Not Officially Validated</span></div><div className="re-stats"><div><span>Illustrative length</span><strong>{route.lengthKm.toFixed(1)} km</strong></div><div><span>Sample trips · {period}</span><strong>{Math.round(route.trips*multiplier).toLocaleString()}</strong></div><div><span>Vehicle types</span><strong>{route.vehicles.map(vehicleTypeLabel).join(' / ')}</strong></div><div><span>Candidate stop clusters</span><strong>{route.stopCount}</strong></div></div><div className="re-stops"><h3>Sequential candidate stop clusters</h3><div className="re-stop-track">{route.stops.map((stop,index)=><div className="re-stop" key={stop.name}><span className="re-stop-number">{String(index+1).padStart(2,'0')}</span><span className="re-stop-dot"/><span className="re-stop-name">{stop.name}</span><span className="re-stop-distance">{stop.distance}</span></div>)}</div><p>Illustrative stop names and distances; candidate clusters are synthetic and unvalidated.</p></div></section> }

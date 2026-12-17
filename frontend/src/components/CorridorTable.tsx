@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import { corridors } from '../data/corridors'
+import { vehicleTypeLabel, type VehicleTypeId } from '../data/vehicleTypes'
 
 const pageSize = 4
 const congestionStyle = {
@@ -8,18 +9,18 @@ const congestionStyle = {
   Moderate: 'bg-amber-50 text-amber-700',
   Light: 'bg-emerald-50 text-emerald-700',
 }
-const modeStyle: Record<string, string> = {
-  'Shared Auto': 'bg-amber-50 text-amber-800',
-  Minibus: 'bg-blue-50 text-blue-700',
-  'E-rickshaw': 'bg-emerald-50 text-emerald-700',
-  'Corporate Shuttle': 'bg-violet-50 text-violet-700',
+const modeStyle: Record<VehicleTypeId, string> = {
+  shared_auto: 'bg-amber-50 text-amber-800',
+  e_rickshaw: 'bg-teal-50 text-teal-800',
+  minibus: 'bg-indigo-50 text-indigo-800',
+  shuttle: 'bg-violet-50 text-violet-800',
 }
 
 export default function CorridorTable() {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const filtered = useMemo(() => corridors.filter(row =>
-    `${row.name} ${row.mode} ${row.congestion}`.toLowerCase().includes(query.trim().toLowerCase()),
+    `${row.name} ${vehicleTypeLabel(row.mode)} ${row.congestion}`.toLowerCase().includes(query.trim().toLowerCase()),
   ), [query])
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const currentPage = Math.min(page, pageCount - 1)
@@ -40,7 +41,7 @@ export default function CorridorTable() {
         <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500"><tr>{['Corridor', 'Vehicle Mode', 'Passenger Demand', 'Congestion Level', 'Stops / Distance', 'Priority Score', 'Actions'].map(label => <th key={label} className="whitespace-nowrap px-4 py-3">{label}</th>)}</tr></thead>
         <tbody className="divide-y divide-slate-100">{visibleRows.map(row => <tr key={row.name} className="transition hover:bg-slate-50/70">
           <td className="px-4 py-3"><div className="max-w-[270px] whitespace-normal text-xs font-semibold leading-5 text-slate-800">{row.name}</div></td>
-          <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-semibold ${modeStyle[row.mode]}`}>{row.mode}</span></td>
+          <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-semibold ${modeStyle[row.mode]}`}>{vehicleTypeLabel(row.mode)}</span></td>
           <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-800">{row.demand}<span className="ml-1 text-[9px] font-normal text-slate-400">sample</span></td>
           <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${congestionStyle[row.congestion]}`}>{row.congestion}</span></td>
           <td className="whitespace-nowrap px-4 py-3 font-mono text-[10px] text-slate-600">{row.stopsDistance}</td>

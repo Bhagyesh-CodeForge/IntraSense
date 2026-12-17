@@ -5,6 +5,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { illustrativeCorridors } from '../data/maps/illustrativeCorridors'
 import { illustrativeVehicles, type IllustrativeVehicleProperties } from '../data/maps/illustrativeVehicles'
 import { sampleVehicleDetails, type Area, type VehicleType } from '../data/maps/liveMobilitySamples'
+import { vehicleFilterOptions, vehicleTypeLabel } from '../data/vehicleTypes'
 import MobilityMapControls from './MobilityMapControls'
 import './LiveMobility.css'
 
@@ -37,7 +38,7 @@ const localityLabels: { name: string; coordinates: [number, number] }[] = [
 const matchesSearch = (properties: IllustrativeVehicleProperties, search: string) => {
   const query = search.trim().toLowerCase()
   const details = sampleVehicleDetails[properties.identifier]
-  return !query || `${properties.identifier} ${properties.vehicleType} ${details?.location ?? ''} ${details?.status ?? ''}`.toLowerCase().includes(query)
+  return !query || `${properties.identifier} ${vehicleTypeLabel(properties.vehicleType)} ${details?.location ?? ''} ${details?.status ?? ''}`.toLowerCase().includes(query)
 }
 
 export default function LiveMobilityMap({
@@ -59,7 +60,7 @@ export default function LiveMobilityMap({
   const vehicleMarkersRef = useRef(new Map<string, Marker>())
   const filteredVehicles = useMemo(() => illustrativeVehicles.features.filter(feature => {
     const areaMatches = area === 'all' || areaIdentifiers[area].includes(feature.properties.identifier)
-    return areaMatches && enabledTypes.includes(feature.properties.vehicleType as VehicleType) && matchesSearch(feature.properties, search)
+    return areaMatches && enabledTypes.includes(feature.properties.vehicleType) && matchesSearch(feature.properties, search)
   }), [area, enabledTypes, search])
   const filteredVehiclesRef = useRef(filteredVehicles)
   const [corridorsVisible, setCorridorsVisible] = useState(true)
@@ -115,7 +116,8 @@ export default function LiveMobilityMap({
         const element = document.createElement('button')
         element.type = 'button'
         element.className = `lm-vehicle-marker ${vehicleMarkerClasses[type.name]}`
-        element.setAttribute('aria-label', `Select sample vehicle ${identifier}, ${vehicleType}`)
+        element.setAttribute('aria-label', `Select sample vehicle ${identifier}, ${vehicleTypeLabel(vehicleType)}`)
+        element.setAttribute('data-vehicle-type', vehicleType)
         element.title = `${identifier} · Illustrative sample`
         element.style.display = filteredVehiclesRef.current.some(item => item.properties.identifier === identifier) ? '' : 'none'
         element.classList.toggle('lm-vehicle-marker-selected', identifier === selectedVehicleRef.current)
@@ -192,7 +194,7 @@ export default function LiveMobilityMap({
     <div className="lm-map-legend">
       <div className="lm-eyebrow">Fleet &amp; Corridor Legend</div>
       <div className="lm-legend-items">
-        {vehicleTypes.map(({ name, color }) => <span key={name}><i className={`lm-legend-dot lm-dot-${color}`} />{name}</span>)}
+        {vehicleTypes.map(({ name, color }) => <span key={name}><i className={`lm-legend-dot lm-dot-${color}`} />{vehicleTypeLabel(name)}</span>)}
         <span><i className="lm-legend-route" />Sample corridor</span>
       </div>
     </div>
@@ -201,15 +203,10 @@ export default function LiveMobilityMap({
 }
 
 const vehicleMarkerClasses: Record<VehicleType, string> = {
-  'Shared auto': 'lm-marker-auto',
-  'E-rickshaw': 'lm-marker-erickshaw',
-  Minibus: 'lm-marker-minibus',
-  Shuttle: 'lm-marker-shuttle',
+  shared_auto: 'lm-marker-shared-auto',
+  e_rickshaw: 'lm-marker-erickshaw',
+  minibus: 'lm-marker-minibus',
+  shuttle: 'lm-marker-shuttle',
 }
 
-const vehicleTypes: { name: VehicleType; color: string }[] = [
-  { name: 'Shared auto', color: 'slate' },
-  { name: 'E-rickshaw', color: 'teal' },
-  { name: 'Minibus', color: 'indigo' },
-  { name: 'Shuttle', color: 'violet' },
-]
+const vehicleTypes = vehicleFilterOptions

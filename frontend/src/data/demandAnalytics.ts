@@ -1,10 +1,12 @@
+import { vehicleTypeConfig, type VehicleTypeId } from './vehicleTypes'
+
 /** Data contract returned by run_pipeline(). The API does not currently expose or persist it. */
 export type DemandHourlyRecord = {
   hour: string
   grid_lat: number
   grid_lon: number
   event_kind: 'pickup' | 'dropoff' | 'dwell_proxy'
-  vehicle_type: string
+  vehicle_type: VehicleTypeId
   event_count: number
 }
 
@@ -17,7 +19,7 @@ export type DemandPipelineResult = {
 }
 
 export type DemandFilters = {
-  vehicleTypes: string[]
+  vehicleTypes: VehicleTypeId[]
   eventKind: 'all' | DemandHourlyRecord['event_kind']
   startDate?: string
   endDate?: string
@@ -52,9 +54,7 @@ export type DemandAnalyticsView = {
   sourceRecordCount: number
 }
 
-const vehicleMatches = (recordType: string, selected: string[]) => selected.length === 0 || selected.some(type =>
-  type.toLowerCase().replace(/[^a-z]/g, '') === recordType.toLowerCase().replace(/[^a-z]/g, '')
-)
+const vehicleMatches = (recordType: VehicleTypeId, selected: VehicleTypeId[]) => selected.includes(recordType)
 
 const datePart = (hour: string) => hour.slice(0, 10)
 const hourPart = (hour: string) => new Date(hour).getUTCHours()
@@ -169,7 +169,7 @@ export function deriveDemandAnalytics(pipeline: DemandPipelineResult | null, fil
     rankedZones,
     weekProfile: weekday.profile,
     weekProfileAvailable: weekday.available,
-    insights: (pipeline?.insights?.length && filters.eventKind === 'all' && filters.vehicleTypes.length === 4 && rows.length === source.length ? pipeline.insights : derivedInsights).slice(0, 3),
+    insights: (pipeline?.insights?.length && filters.eventKind === 'all' && filters.vehicleTypes.length === vehicleTypeConfig.length && rows.length === source.length ? pipeline.insights : derivedInsights).slice(0, 3),
     routeAttributionAvailable: false,
     routeAttributionMessage: 'The persisted demand_hourly rows do not include a trip_id or route_id. Route assignments exist separately in the pipeline result, but the aggregates cannot be joined to them, so route-level hourly activity cannot be calculated from the current contract.',
     sourceRecordCount: source.length,

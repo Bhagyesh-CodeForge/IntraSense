@@ -1,7 +1,8 @@
 import './LiveMobility.css'
+import { vehicleTypeLabel, type VehicleColorToken, type VehicleTypeId } from '../data/vehicleTypes'
 
 export type MobilityAreaOption = { value: string; label: string; disabled?: boolean }
-export type MobilityVehicleOption = { name: string; color: 'slate' | 'teal' | 'indigo' | 'violet' }
+export type MobilityVehicleOption = { name: VehicleTypeId; color: VehicleColorToken }
 
 export function MobilityAreaFilter({ id, value, options, onChange }: {
   id: string
@@ -17,7 +18,7 @@ export function MobilityAreaFilter({ id, value, options, onChange }: {
   </div>
 }
 
-export function MobilityVehicleFilter<T extends string>({ options, selected, onToggle, label = 'Vehicle Type:' }: {
+export function MobilityVehicleFilter<T extends VehicleTypeId>({ options, selected, onToggle, label = 'Vehicle Type:' }: {
   options: { name: T; color: MobilityVehicleOption['color'] }[]
   selected: T[]
   onToggle: (name: T) => void
@@ -31,6 +32,6 @@ export function MobilityVehicleFilter<T extends string>({ options, selected, onT
       aria-pressed={selected.includes(name)}
       className={`lm-filter-pill lm-filter-${color}${selected.includes(name) ? '' : ' lm-filter-disabled'}`}
       onClick={() => onToggle(name)}
-    ><i />{name}</button>)}
+    ><i />{vehicleTypeLabel(name)}</button>)}
   </div>
 }

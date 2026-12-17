@@ -9,6 +9,7 @@ import MobilityMapControls from './MobilityMapControls'
 import { deriveDemandAnalytics, type DemandPipelineResult } from '../data/demandAnalytics'
 import { filterDemoByArea, type DemoAreaId } from '../data/demandAnalyticsDemo'
 import { selectDemandAnalyticsSource } from '../data/demandAnalyticsSource'
+import { vehicleFilterOptions, vehicleTypeConfig, vehicleTypeLabel, type VehicleTypeId } from '../data/vehicleTypes'
 import './DemandAnalytics.css'
 
 setWorkerUrl(workerUrl)
@@ -22,12 +23,8 @@ const areaLabels: Record<DemoAreaId, string> = {
   central: 'Central Core (Kothrud–Deccan)',
   east: 'East Corridor (Pune Station–Hadapsar)',
 }
-const vehicles: MobilityVehicleOption[] = [
-  { name: 'Shared auto', color: 'slate' },
-  { name: 'E-rickshaw', color: 'teal' },
-  { name: 'Minibus', color: 'indigo' },
-  { name: 'Shuttle', color: 'violet' },
-]
+const vehicles: MobilityVehicleOption[] = vehicleFilterOptions
+const initialVehicleTypes = (): VehicleTypeId[] => vehicleTypeConfig.map(({ id }) => id)
 const layerOptions = [
   { value: 'pickup', label: 'Pickup' },
   { value: 'dropoff', label: 'Drop-off' },
@@ -38,7 +35,7 @@ type Range = '7d' | '30d' | 'custom'
 
 export default function DemandAnalytics({ apiData = null, loading = false, error }: { apiData?: DemandPipelineResult | null; loading?: boolean; error?: string }) {
   const [area, setArea] = useState('all')
-  const [vehicleTypes, setVehicleTypes] = useState(vehicles.map(({ name }) => name))
+  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeId[]>(initialVehicleTypes)
   const [range, setRange] = useState<Range>('30d')
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
@@ -89,7 +86,7 @@ export default function DemandAnalytics({ apiData = null, loading = false, error
           intensity: cell.eventCount / maxCount,
           eventKind: layerLabel(layer),
           hour: focusedHour,
-          vehicleTypes: vehicleTypes.length === vehicles.length ? 'All selected vehicle types' : vehicleTypes.join(', ') || 'No vehicle types selected',
+          vehicleTypes: vehicleTypes.length === vehicleTypeConfig.length ? 'All selected vehicle types' : vehicleTypes.map(vehicleTypeLabel).join(', ') || 'No vehicle types selected',
         },
         geometry: { type: 'Point', coordinates: [cell.gridLon + .001, cell.gridLat + .001] },
       })),
@@ -219,7 +216,7 @@ export default function DemandAnalytics({ apiData = null, loading = false, error
   const resetDemoView = () => {
     setPlaying(false)
     setArea('all')
-    setVehicleTypes(vehicles.map(({ name }) => name))
+    setVehicleTypes(initialVehicleTypes())
     setRange('30d')
     setCustomStart('')
     setCustomEnd('')

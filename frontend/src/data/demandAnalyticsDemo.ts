@@ -1,4 +1,5 @@
 import type { DemandHourlyRecord, DemandPipelineResult } from './demandAnalytics'
+import { vehicleTypeConfig, type VehicleTypeId } from './vehicleTypes'
 
 export type DemoAreaId = 'south' | 'west' | 'central' | 'east'
 export type DemandDemoRecord = DemandHourlyRecord & { sample_area: DemoAreaId }
@@ -20,12 +21,7 @@ const gridCells: { area: DemoAreaId; grid_lat: number; grid_lon: number; weight:
   { area: 'east', grid_lat: 18.525, grid_lon: 73.885, weight: 1.15 },
 ]
 
-const vehicles = [
-  { name: 'shared_auto', weight: 1.2 },
-  { name: 'e_rickshaw', weight: 0.9 },
-  { name: 'minibus', weight: 1.05 },
-  { name: 'shuttle', weight: 0.75 },
-] as const
+const vehicleWeights: Record<VehicleTypeId, number> = { shared_auto: 1.2, e_rickshaw: 0.9, minibus: 1.05, shuttle: 0.75 }
 const eventKinds = [
   { name: 'pickup', weight: 1.2 },
   { name: 'dropoff', weight: 1.08 },
@@ -52,12 +48,12 @@ function buildRows(): DemandDemoRecord[] {
       const weekendShape = weekend ? (hour >= 10 && hour <= 16 ? 1.28 : 0.78) : 1
       for (let cellIndex = 0; cellIndex < gridCells.length; cellIndex += 1) {
         const cell = gridCells[cellIndex]
-        for (let vehicleIndex = 0; vehicleIndex < vehicles.length; vehicleIndex += 1) {
-          const vehicle = vehicles[vehicleIndex]
+        for (let vehicleIndex = 0; vehicleIndex < vehicleTypeConfig.length; vehicleIndex += 1) {
+          const vehicle = vehicleTypeConfig[vehicleIndex]
           for (let kindIndex = 0; kindIndex < eventKinds.length; kindIndex += 1) {
             const kind = eventKinds[kindIndex]
-            const stableDayFactor = 0.92 + ((dayOffset * 7 + hour * 3 + cellIndex * 5 + vehicleIndex * 2 + kindIndex) % 13) * 0.014
-            const eventCount = Math.max(1, Math.round(4 * hourWeight(hour) * weekendShape * cell.weight * vehicle.weight * kind.weight * stableDayFactor))
+          const stableDayFactor = 0.92 + ((dayOffset * 7 + hour * 3 + cellIndex * 5 + vehicleIndex * 2 + kindIndex) % 13) * 0.014
+          const eventCount = Math.max(1, Math.round(4 * hourWeight(hour) * weekendShape * cell.weight * vehicleWeights[vehicle.id] * kind.weight * stableDayFactor))
             const timestamp = new Date(day)
             timestamp.setUTCHours(hour)
             rows.push({
@@ -65,7 +61,7 @@ function buildRows(): DemandDemoRecord[] {
               grid_lat: cell.grid_lat,
               grid_lon: cell.grid_lon,
               event_kind: kind.name,
-              vehicle_type: vehicle.name,
+              vehicle_type: vehicle.id,
               event_count: eventCount,
               sample_area: cell.area,
             })

@@ -177,12 +177,12 @@
   background: currentColor;
 }
 
-.lm-filter-slate { border-color: rgb(84 92 114 / 40%); background: #e8ebf3; color: #3f465c; }
+.lm-filter-amber { border-color: rgb(217 119 6 / 40%); background: #fff1d6; color: #8f4a00; }
 .lm-filter-teal { border-color: rgb(0 104 95 / 40%); background: #d7f8f1; color: #005049; }
 .lm-filter-indigo { border-color: rgb(75 65 225 / 40%); background: #e2dfff; color: #3323cc; }
 .lm-filter-violet { border-color: rgb(100 94 251 / 40%); background: #e2dfff; color: #3323cc; }
 .lm-filter-disabled { opacity: .4; }
-.lm-filter-slate i, .lm-dot-slate { background: #545c72; }
+.lm-filter-amber i, .lm-dot-amber { background: #d97706; }
 .lm-filter-teal i, .lm-dot-teal { background: #00685f; }
 .lm-filter-indigo i, .lm-dot-indigo { background: #4b41e1; }
 .lm-filter-violet i, .lm-dot-violet { background: #645efb; }
@@ -223,7 +223,7 @@
   cursor: pointer;
 }
 
-.lm-marker-auto { background: #545c72; color: #545c72; }
+.lm-marker-shared-auto { background: #d97706; color: #d97706; }
 .lm-marker-erickshaw { background: #00685f; color: #00685f; }
 .lm-marker-minibus { background: #4b41e1; color: #4b41e1; }
 .lm-marker-shuttle { background: #645efb; color: #645efb; }

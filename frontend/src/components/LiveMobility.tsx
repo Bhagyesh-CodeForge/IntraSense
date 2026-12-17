@@ -2,15 +2,11 @@ import { useState } from 'react'
 import { Activity } from 'lucide-react'
 import LiveMobilityMap from './LiveMobilityMap'
 import { sampleVehicleDetails, type Area, type VehicleType } from '../data/maps/liveMobilitySamples'
-import { MobilityAreaFilter, MobilityVehicleFilter, type MobilityVehicleOption } from './MobilityFilters'
+import { MobilityAreaFilter, MobilityVehicleFilter } from './MobilityFilters'
+import { vehicleFilterOptions, vehicleTypeLabel } from '../data/vehicleTypes'
 import './LiveMobility.css'
 
-const vehicleTypes: (MobilityVehicleOption & { name: VehicleType })[] = [
-  { name: 'Shared auto', color: 'slate' },
-  { name: 'E-rickshaw', color: 'teal' },
-  { name: 'Minibus', color: 'indigo' },
-  { name: 'Shuttle', color: 'violet' },
-]
+const vehicleTypes = vehicleFilterOptions
 
 const areaLabels: Record<Area, string> = {
   all: 'All Pune PMRC',
@@ -70,7 +66,7 @@ function VehicleDetails({ selectedVehicle }: { selectedVehicle: string }) {
         <span className="lm-panel-icon"><Activity size={18} /></span>
       </div>
       {details ? <div className="lm-vehicle-fields">
-        <div><span className="lm-eyebrow">Vehicle Type</span><strong>{details.type}</strong></div>
+        <div><span className="lm-eyebrow">Vehicle Type</span><strong>{vehicleTypeLabel(details.type)}</strong></div>
         <div><span className="lm-eyebrow">Current Approximate Location</span><span>{details.location}</span></div>
         <div className="lm-stats">
           <div><span className="lm-eyebrow">Speed (Sample)</span><strong>{details.speed}</strong></div>

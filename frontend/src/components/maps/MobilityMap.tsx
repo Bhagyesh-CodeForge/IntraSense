@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Layers2, LocateFixed, Truck } from 'lucide-react'
-import { AttributionControl, Map as MapLibreMap, NavigationControl, Popup, setWorkerUrl, type MapLayerMouseEvent } from 'maplibre-gl'
+import { AttributionControl, Map as MapLibreMap, NavigationControl, Popup, setWorkerUrl, type ExpressionSpecification, type MapLayerMouseEvent } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { illustrativeCorridors } from '../../data/maps/illustrativeCorridors'
 import { illustrativeVehicles } from '../../data/maps/illustrativeVehicles'
+import { isVehicleTypeId, vehicleTypeById, vehicleTypeLabel, vehicleTypeConfig } from '../../data/vehicleTypes'
 
 // Configure the v6 worker once when this module loads, before any map is created.
 setWorkerUrl(workerUrl)
@@ -13,6 +14,7 @@ const corridorSourceId = 'illustrative-corridors'
 const corridorLayerId = 'illustrative-corridor-lines'
 const vehicleSourceId = 'illustrative-vehicles'
 const vehicleLayerId = 'illustrative-vehicle-points'
+const vehicleColorExpression = ['match', ['get', 'vehicleType'], ...vehicleTypeConfig.flatMap(({ id }) => [id, vehicleTypeById[id].color]), '#64748b'] as unknown as ExpressionSpecification
 export default function MobilityMap() {
   const mapElement = useRef<HTMLDivElement>(null)
   const mapFrame = useRef<HTMLDivElement>(null)
@@ -22,8 +24,11 @@ export default function MobilityMap() {
   const [vehiclesVisible, setVehiclesVisible] = useState(true)
   const corridorsVisibleRef = useRef(corridorsVisible)
   const vehiclesVisibleRef = useRef(vehiclesVisible)
-  corridorsVisibleRef.current = corridorsVisible
-  vehiclesVisibleRef.current = vehiclesVisible
+
+  useEffect(() => {
+    corridorsVisibleRef.current = corridorsVisible
+    vehiclesVisibleRef.current = vehiclesVisible
+  }, [corridorsVisible, vehiclesVisible])
 
   useEffect(() => {
     if (!mapElement.current) return
@@ -59,7 +64,7 @@ export default function MobilityMap() {
       const coordinates = feature.geometry.coordinates as [number, number]
       const properties = feature.properties ?? {}
       const identifier = typeof properties.identifier === 'string' ? properties.identifier : 'Sample vehicle'
-      const vehicleType = typeof properties.vehicleType === 'string' ? properties.vehicleType : 'Illustrative vehicle'
+      const vehicleType = typeof properties.vehicleType === 'string' && isVehicleTypeId(properties.vehicleType) ? vehicleTypeLabel(properties.vehicleType) : 'Illustrative vehicle'
       popupRef.current?.remove()
       const content = document.createElement('div')
       content.style.font = '13px/1.5 system-ui, sans-serif'
@@ -91,7 +96,7 @@ export default function MobilityMap() {
         layout: { visibility: vehiclesVisibleRef.current ? 'visible' : 'none' },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 5, 15, 8],
-          'circle-color': '#f59e0b',
+          'circle-color': vehicleColorExpression,
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2,
         },
