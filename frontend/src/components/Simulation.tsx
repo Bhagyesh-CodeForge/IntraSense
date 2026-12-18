@@ -9,6 +9,17 @@ import MobilityMapControls from './MobilityMapControls'
 
 setWorkerUrl(workerUrl)
 type SavedScenario = { name: string; location: string; radius: number; newlyCovered: number }
+const simulationLayerIds = ['sim-baseline-buffer', 'sim-proposed-buffer', 'sim-cell-points', 'sim-proposed-marker']
+
+function applySimulationLayers(map: MapLibreMap, data: ReturnType<typeof simulationLayers>, visible: boolean) {
+  const cells = map.getSource('sim-cells') as GeoJSONSource | undefined
+  const buffers = map.getSource('sim-buffers') as GeoJSONSource | undefined
+  const proposed = map.getSource('sim-proposed') as GeoJSONSource | undefined
+  cells?.setData(data.cells)
+  buffers?.setData(data.buffers)
+  proposed?.setData(data.proposed)
+  for (const layer of simulationLayerIds) if (map.getLayer(layer)) map.setLayoutProperty(layer, 'visibility', visible ? 'visible' : 'none')
+}
 
 export default function Simulation() {
   const [name, setName] = useState('Feeder stop coverage scenario')
@@ -22,6 +33,13 @@ export default function Simulation() {
   const location = proposedLocations.find(item => item.id === locationId) ?? proposedLocations[0]
   const result = useMemo(() => calculateCoverage(location.center, radius), [location, radius])
   const layerData = useMemo(() => simulationLayers(location.center, radius, result), [location, radius, result])
+  const layerDataRef = useRef(layerData)
+  const showLayersRef = useRef(showLayers)
+
+  useEffect(() => {
+    layerDataRef.current = layerData
+    showLayersRef.current = showLayers
+  }, [layerData, showLayers])
 
   useEffect(() => {
     if (!mapNode.current) return
@@ -35,6 +53,7 @@ export default function Simulation() {
       map.addLayer({ id: 'sim-proposed-buffer', type: 'fill', source: 'sim-buffers', filter: ['==', ['get', 'kind'], 'proposed'], paint: { 'fill-color': '#008378', 'fill-opacity': 0.14 } })
       map.addLayer({ id: 'sim-cell-points', type: 'circle', source: 'sim-cells', paint: { 'circle-radius': ['case', ['get', 'newlyCovered'], 8, 6], 'circle-color': ['case', ['get', 'newlyCovered'], '#008378', ['get', 'baseline'], '#4b41e1', '#df6257'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
       map.addLayer({ id: 'sim-proposed-marker', type: 'circle', source: 'sim-proposed', paint: { 'circle-radius': 9, 'circle-color': '#00685f', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } })
+      applySimulationLayers(map, layerDataRef.current, showLayersRef.current)
       map.resize()
     }
     map.on('load', onLoad); const observer = new ResizeObserver(() => map.resize()); observer.observe(mapNode.current)
@@ -44,10 +63,7 @@ export default function Simulation() {
   useEffect(() => {
     const map = mapRef.current
     if (!map?.getSource('sim-cells')) return
-    ;(map.getSource('sim-cells') as GeoJSONSource).setData(layerData.cells)
-    ;(map.getSource('sim-buffers') as GeoJSONSource).setData(layerData.buffers)
-    ;(map.getSource('sim-proposed') as GeoJSONSource).setData(layerData.proposed)
-    for (const layer of ['sim-baseline-buffer', 'sim-proposed-buffer', 'sim-cell-points', 'sim-proposed-marker']) if (map.getLayer(layer)) map.setLayoutProperty(layer, 'visibility', showLayers ? 'visible' : 'none')
+    applySimulationLayers(map, layerData, showLayers)
   }, [layerData, showLayers])
 
   const runSimulation = () => { setRan(true); setHistory(items => [{ name, location: location.name, radius, newlyCovered: result.newlyCovered.length }, ...items].slice(0, 6)) }
