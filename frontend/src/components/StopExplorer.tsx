@@ -51,7 +51,11 @@ export default function StopExplorer() {
   ).sort((a, b) => sort === 'events' ? b.eventCount - a.eventCount : sort === 'dwell' ? b.medianDwellSeconds - a.medianDwellSeconds : a.id.localeCompare(b.id)), [area, selectedVehicles, activity, query, sort])
   const selected = filteredStops.find(stop => stop.id === selectedId) ?? filteredStops[0]
   const totalEvents = filteredStops.reduce((sum, stop) => sum + stop.eventCount, 0)
-  const medianDwell = filteredStops.length ? [...filteredStops].map(stop => stop.medianDwellSeconds).sort((a, b) => a - b)[Math.floor(filteredStops.length / 2)] : 0
+  const medianDwell = filteredStops.length ? (() => {
+    const sorted = filteredStops.map(stop => stop.medianDwellSeconds).sort((a, b) => a - b)
+    const middle = Math.floor(sorted.length / 2)
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+  })() : 0
   const highActivity = filteredStops.filter(stop => stopActivity(stop) === 'high').length
   const areaCounts = useMemo(() => Object.entries(filteredStops.reduce<Record<string, number>>((counts, stop) => { counts[stop.area] = (counts[stop.area] ?? 0) + 1; return counts }, {})).sort((a, b) => b[1] - a[1]), [filteredStops])
   const maxAreaCount = Math.max(1, ...areaCounts.map(([, count]) => count))
@@ -118,7 +122,7 @@ export default function StopExplorer() {
   const exportGeoJson = () => {
     const output = { ...toGeoJson(filteredStops, selectedVehicles), properties: { dataset: 'synthetic illustrative stop candidates', validated: false, semantics: 'event_count represents total dwell-proxy stop events per candidate cluster, not vehicle-filtered passenger boardings or alightings' } }
     const url = URL.createObjectURL(new Blob([JSON.stringify(output, null, 2)], { type: 'application/geo+json' }))
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'intrasense-sample-stop-candidates.geojson'; anchor.click(); URL.revokeObjectURL(url)
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'intrasense-sample-stop-candidates.geojson'; anchor.click(); anchor.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   const toggleVehicle = (type: VehicleTypeId) => setSelectedVehicles(current => current.includes(type) ? current.filter(value => value !== type) : [...current, type])

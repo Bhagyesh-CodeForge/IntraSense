@@ -4,7 +4,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './TransitGapAnalysis.css'
 import { vehicleFilterOptions, vehicleTypeLabel, type VehicleTypeId } from '../data/vehicleTypes'
-import { deriveGapCandidates, filterGapCandidates, gapAreaLabels, gapCellGeoJson, coverageGeoJson, stopPointGeoJson, syntheticFormalStops, GAP_COVERAGE_THRESHOLD_M, type GapAreaId, type GapView } from '../data/transitGapDemo'
+import { deriveGapCandidates, deriveGapViews, filterGapCandidates, gapAreaLabels, activityCellGeoJson, coverageGeoJson, stopPointGeoJson, syntheticFormalStops, GAP_COVERAGE_THRESHOLD_M, type GapAreaId, type GapView } from '../data/transitGapDemo'
 import { MobilityAreaFilter, MobilityVehicleFilter, type MobilityAreaOption, type MobilityVehicleOption } from './MobilityFilters'
 import MobilityMapControls from './MobilityMapControls'
 
@@ -67,8 +67,9 @@ export default function TransitGapAnalysis() {
     mapRef.current = map
     map.addControl(new AttributionControl({ compact: true }), 'bottom-right')
     function onZoneClick(event: MapLayerMouseEvent) {
-      const id = event.features?.[0]?.properties?.id
-      if (typeof id === 'string') setSelectedId(id)
+      const feature = event.features?.[0]
+      const id = feature?.properties?.id
+      if (typeof id === 'string' && feature?.properties?.status === 'gap' && Number(feature.properties.nearestDistanceM) > GAP_COVERAGE_THRESHOLD_M) setSelectedId(id)
     }
     function onStopClick(event: MapLayerMouseEvent) {
       const id = event.features?.[0]?.properties?.id
@@ -79,13 +80,13 @@ export default function TransitGapAnalysis() {
     }
     const onLoad = () => {
       if (!mounted) return
-      map.addSource('tg-demand-source', { type: 'geojson', data: gapCellGeoJson(deriveGapCandidates(vehicleOptions.map(({ name }) => name))) })
+      map.addSource('tg-demand-source', { type: 'geojson', data: activityCellGeoJson(deriveGapViews(vehicleOptions.map(({ name }) => name))) })
       map.addSource('tg-coverage-source', { type: 'geojson', data: coverageGeoJson(syntheticFormalStops) })
       map.addSource('tg-stops-source', { type: 'geojson', data: stopPointGeoJson(syntheticFormalStops) })
       map.addLayer({ id: 'tg-coverage-fill', type: 'fill', source: 'tg-coverage-source', paint: { 'fill-color': '#008378', 'fill-opacity': 0.08 } })
       map.addLayer({ id: 'tg-coverage-line', type: 'line', source: 'tg-coverage-source', paint: { 'line-color': '#008378', 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [2, 2] } })
-      map.addLayer({ id: 'tg-demand-fill', type: 'fill', source: 'tg-demand-source', paint: { 'fill-color': ['match', ['get', 'status'], 'gap', '#df6257', '#008378'], 'fill-opacity': 0.25 } })
-      map.addLayer({ id: 'tg-demand-line', type: 'line', source: 'tg-demand-source', paint: { 'line-color': ['match', ['get', 'status'], 'gap', '#bd433b', '#00685f'], 'line-width': 1.4, 'line-opacity': 0.75 } })
+      map.addLayer({ id: 'tg-demand-fill', type: 'fill', source: 'tg-demand-source', paint: { 'fill-color': ['match', ['get', 'status'], 'gap', '#e7a33d', '#008378'], 'fill-opacity': 0.28 } })
+      map.addLayer({ id: 'tg-demand-line', type: 'line', source: 'tg-demand-source', paint: { 'line-color': ['match', ['get', 'status'], 'gap', '#c98520', '#00685f'], 'line-width': 1.4, 'line-opacity': 0.75 } })
       map.addLayer({ id: 'tg-gap-line', type: 'line', source: 'tg-demand-source', filter: ['==', ['get', 'status'], 'gap'], paint: { 'line-color': '#c53e37', 'line-width': 2.3, 'line-dasharray': [1.5, 1.5] } })
       map.addLayer({ id: 'tg-selected-line', type: 'line', source: 'tg-demand-source', filter: ['==', ['get', 'id'], ''], paint: { 'line-color': '#202e43', 'line-width': 3.2 } })
       map.addLayer({ id: 'tg-formal-stops', type: 'circle', source: 'tg-stops-source', paint: { 'circle-radius': 5, 'circle-color': '#4b41e1', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
@@ -111,7 +112,11 @@ export default function TransitGapAnalysis() {
     const map = mapRef.current
     if (!map || !mapReady) return
     const demand = map.getSource('tg-demand-source') as GeoJSONSource | undefined
-    demand?.setData(gapCellGeoJson(filteredZones))
+    const visibleGapIds = new Set(filteredZones.map(zone => zone.id))
+    const activityZones = deriveGapViews(vehicles).filter(zone =>
+      (area === 'all' || zone.areaId === area) && (zone.status === 'covered' || visibleGapIds.has(zone.id))
+    )
+    demand?.setData(activityCellGeoJson(activityZones))
     const coverage = map.getSource('tg-coverage-source') as GeoJSONSource | undefined
     coverage?.setData(coverageGeoJson(stops))
     const stopSource = map.getSource('tg-stops-source') as GeoJSONSource | undefined
@@ -121,7 +126,7 @@ export default function TransitGapAnalysis() {
       const groupVisible = layer.startsWith('tg-coverage') || layer === 'tg-formal-stops' ? coverageVisible : layer === 'tg-gap-line' || layer === 'tg-selected-line' ? gapsVisible : demandVisible
       map.setLayoutProperty(layer, 'visibility', groupVisible ? 'visible' : 'none')
     }
-  }, [filteredZones, stops, selected?.id, mapReady, demandVisible, coverageVisible, gapsVisible])
+  }, [area, filteredZones, stops, selected?.id, mapReady, demandVisible, coverageVisible, gapsVisible, vehicles])
 
   useEffect(() => {
     if (!mapRef.current || !mapReady || !selected) return
@@ -152,7 +157,7 @@ export default function TransitGapAnalysis() {
         <div className="tg-map-hud"><strong>{selected ? `${selected.id} · ${selected.name}` : 'No candidate area selected'}</strong><span>SYNTHETIC ACTIVITY + ILLUSTRATIVE COVERAGE</span></div>
         <div className="tg-layer-toggles" aria-label="Map layer visibility"><label><input type="checkbox" checked={demandVisible} onChange={event => setDemandVisible(event.target.checked)} />Activity cells</label><label><input type="checkbox" checked={coverageVisible} onChange={event => setCoverageVisible(event.target.checked)} />{thresholdLabel} synthetic coverage</label><label><input type="checkbox" checked={gapsVisible} onChange={event => setGapsVisible(event.target.checked)} />Candidate gap outlines</label></div>
         <div className="tg-map-controls"><MobilityMapControls onZoomIn={() => mapRef.current?.zoomTo(mapRef.current.getZoom() + 1, { duration: 250 })} onZoomOut={() => mapRef.current?.zoomTo(mapRef.current.getZoom() - 1, { duration: 250 })} onReset={recenter} onToggle={toggleAllLayers} togglePressed={demandVisible && coverageVisible && gapsVisible} toggleLabel="Toggle all transit analysis map layers" /></div>
-        <div className="tg-legend"><strong>Illustrative coverage classification</strong><span><i className="gap" />Beyond {thresholdLabel} · candidate gap</span><span><i className="stop" />Synthetic formal-stop proxy</span></div>
+        <div className="tg-legend"><strong>Illustrative coverage classification</strong><span><i className="covered" />Activity cell within {thresholdLabel}</span><span><i className="uncovered" />Activity cell beyond {thresholdLabel}</span><span><i className="gap" />Candidate gap outline</span><span><i className="stop" />Synthetic formal-stop proxy and buffer</span></div>
         {mapError && <div className="tg-map-error">Map tiles could not be loaded; check access to OpenFreeMap.</div>}
       </div></article>
       <aside className="tg-card tg-detail" aria-live="polite">{selected ? <><div className="tg-detail-top"><div><span className="tg-eyebrow">TRANSIT GAP DETAILS · SAMPLE</span><h2>{selected.name}</h2><span className="tg-id">{selected.id} · {selected.area}</span></div><span className={`tg-priority-badge ${selected.priority.toLowerCase()}`}>{selected.priority} Priority</span></div><dl className="tg-detail-list"><div><dt>Sample dwell-proxy events</dt><dd>{selected.eventCount.toLocaleString()}</dd></div><div><dt>Nearest illustrative stop</dt><dd>{selected.nearestStop.name}</dd></div><div><dt>Distance to point</dt><dd>{selected.nearestDistanceM.toLocaleString()} m</dd></div><div><dt>Coverage threshold</dt><dd>{GAP_COVERAGE_THRESHOLD_M} m</dd></div><div><dt>Classification</dt><dd>Beyond {GAP_COVERAGE_THRESHOLD_M} m threshold · candidate gap</dd></div><div><dt>Sample modes</dt><dd><span className="tg-mode-list">{selected.vehicleTypes.map(type => <span key={type}>{vehicleTypeLabel(type)}</span>)}</span></dd></div></dl><p className="tg-disclosure">Coverage point and activity values are synthetic. This distance comparison does not verify official transit stop coverage. Dwell-proxy activity does not confirm passenger demand, boardings, or alightings.</p></> : <div className="tg-empty"><strong>No sample areas match</strong>Adjust the geographic area, mode, or priority filters.</div>}</aside>

@@ -130,3 +130,8 @@ export function stopPointGeoJson(stops: SyntheticFormalStop[]): FeatureCollectio
 export function gapCellGeoJson(zones: GapView[]): FeatureCollection<Polygon> {
   return { type: 'FeatureCollection', features: zones.filter(zone => zone.status === 'gap' && zone.nearestDistanceM > GAP_COVERAGE_THRESHOLD_M).map(zone => ({ type: 'Feature', properties: { id: zone.id, name: zone.name, area: zone.area, eventCount: zone.eventCount, status: zone.status, priority: zone.priority, nearestStop: zone.nearestStop.name, nearestDistanceM: zone.nearestDistanceM, vehicleTypes: zone.vehicleTypes.join(', ') }, geometry: cellPolygon(zone.center) } as Feature<Polygon>)) }
 }
+
+/** All sample activity cells, including covered cells, for the map classification layer. */
+export function activityCellGeoJson(zones: GapView[]): FeatureCollection<Polygon> {
+  return { type: 'FeatureCollection', features: zones.filter(zone => zone.eventCount > 0).map(zone => ({ type: 'Feature', properties: { id: zone.id, name: zone.name, area: zone.area, eventCount: zone.eventCount, status: zone.status, priority: zone.priority, nearestStop: zone.nearestStop.name, nearestDistanceM: zone.nearestDistanceM, vehicleTypes: zone.vehicleTypes.join(', ') }, geometry: cellPolygon(zone.center) } as Feature<Polygon>)) }
+}
