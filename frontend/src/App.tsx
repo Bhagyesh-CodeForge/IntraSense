@@ -31,6 +31,7 @@ import StopExplorer from "./components/StopExplorer";
 import TransitGapAnalysis from "./components/TransitGapAnalysis";
 import ReportsExport from "./components/ReportsExport";
 import Simulation from "./components/Simulation";
+import DriverInterface from "./components/DriverInterface";
 
 type Screen = "overview" | "live-mobility" | "route-explorer" | "demand-analytics" | "congestion-analysis" | "stop-explorer" | "transit-gap-analysis" | "reports-export" | "simulation";
 
@@ -450,6 +451,9 @@ function App() {
     Screen
   >("overview");
   const [search, setSearch] = useState("");
+  if (window.location.pathname === "/driver" || window.location.pathname === "/driver/") {
+    return <DriverInterface />;
+  }
   return (
     <PlannerLayout
       activeScreen={activeScreen}
