@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from geoalchemy2 import WKTElement
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,71 @@ from app.models.ping import Ping
 from app.models.trip import Trip
 
 router = APIRouter(tags=["trips"])
+
+
+async def _enqueue_completed_trip(
+    trip: Trip,
+    session: AsyncSession,
+) -> bool:
+    claim = await session.execute(
+        update(Trip)
+        .where(
+            Trip.trip_id == trip.trip_id,
+            Trip.processing_status == "pending",
+        )
+        .values(processing_status="enqueueing")
+    )
+    if claim.rowcount != 1:
+        await session.rollback()
+        return False
+
+    await session.commit()
+    trip.processing_status = "enqueueing"
+
+    try:
+        process_completed_trip.delay(str(trip.trip_id))
+    except Exception as enqueue_error:
+        trip.processing_status = "pending"
+        try:
+            await session.commit()
+        except Exception as commit_error:
+            try:
+                await session.rollback()
+            except Exception as rollback_error:
+                raise enqueue_error from rollback_error
+            raise enqueue_error from commit_error
+        raise
+
+    queued = await session.execute(
+        update(Trip)
+        .where(
+            Trip.trip_id == trip.trip_id,
+            Trip.processing_status == "enqueueing",
+        )
+        .values(processing_status="queued")
+        .execution_options(synchronize_session=False)
+    )
+    if queued.rowcount == 1:
+        trip.processing_status = "queued"
+    try:
+        await session.commit()
+    except Exception as commit_error:
+        try:
+            await session.rollback()
+        except Exception as rollback_error:
+            raise commit_error from rollback_error
+        trip.processing_status = "pending"
+        try:
+            await session.commit()
+        except Exception as pending_commit_error:
+            try:
+                await session.rollback()
+            except Exception as rollback_error:
+                raise commit_error from rollback_error
+            raise commit_error from pending_commit_error
+        raise
+
+    return queued.rowcount == 1
 
 
 @router.post("/trips/start")
@@ -172,7 +237,9 @@ async def end_trip(
     check_rate_limit(http_request, "lifecycle")
     trip = (
         await session.execute(
-            select(Trip).where(Trip.trip_id == request.trip_id)
+            select(Trip)
+            .where(Trip.trip_id == request.trip_id)
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if trip is None:
@@ -185,23 +252,32 @@ async def end_trip(
         raise HTTPException(status_code=422, detail="Trip end precedes trip start")
 
     if trip.status == "completed":
+        if trip.processing_status in {"enqueueing", "queued", "completed"}:
+            return {
+                "trip_id": str(trip.trip_id),
+                "status": trip.status,
+                "ended_at": trip.ended_at.isoformat() if trip.ended_at else None,
+                "processing_status": "already_queued",
+            }
+        enqueued = await _enqueue_completed_trip(trip, session)
         return {
             "trip_id": str(trip.trip_id),
             "status": trip.status,
             "ended_at": trip.ended_at.isoformat() if trip.ended_at else None,
-            "processing_status": "already_queued",
+            "processing_status": "queued" if enqueued else "already_queued",
         }
     if trip.status != "active":
         raise HTTPException(status_code=409, detail="Trip is not active")
 
     trip.ended_at = ended_at
     trip.status = "completed"
+    trip.processing_status = "pending"
     await session.commit()
-    process_completed_trip.delay(str(trip.trip_id))
+    enqueued = await _enqueue_completed_trip(trip, session)
 
     return {
         "trip_id": str(trip.trip_id),
         "status": trip.status,
         "ended_at": trip.ended_at.isoformat(),
-        "processing_status": "queued",
+        "processing_status": "queued" if enqueued else "already_queued",
     }

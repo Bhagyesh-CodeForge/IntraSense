@@ -13,10 +13,82 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request
 
+import app.api.v1.trips as trips
 from app.api.v1.trips import ingest_pings
 from app.api.v1.schemas import EndTripRequest, IngestPingsRequest, StartTripRequest
 from app.ml.adapter import build_ml_payload, trim_trip_edges
 import app.core.tasks as tasks
+
+
+def _http_request() -> Request:
+    return Request({
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/trips/end",
+        "headers": [],
+        "client": ("127.0.0.1", 1234),
+        "scheme": "http",
+        "server": ("test", 80),
+        "query_string": b"",
+    })
+
+
+class FakeTripResult:
+    def __init__(self, trip: object) -> None:
+        self.trip = trip
+
+    def scalar_one_or_none(self) -> object:
+        return self.trip
+
+
+class FakeUpdateResult:
+    def __init__(self, rowcount: int) -> None:
+        self.rowcount = rowcount
+
+
+class FakeTripSession:
+    def __init__(
+        self,
+        trip: object,
+        *,
+        claim_rowcount: int = 1,
+        commit_errors: list[Exception | None] | None = None,
+    ) -> None:
+        self.trip = trip
+        self.claim_rowcount = claim_rowcount
+        self.commit_errors = commit_errors or []
+        self.commit_count = 0
+        self.rollback_count = 0
+        self.statement = None
+        self.statements = []
+        self.committed_states = []
+        self.update_rowcounts = []
+
+    async def execute(self, statement: object) -> FakeTripResult:
+        self.statement = statement
+        self.statements.append(statement)
+        if getattr(statement, "is_update", False):
+            rowcount = (
+                self.update_rowcounts.pop(0)
+                if self.update_rowcounts
+                else self.claim_rowcount
+            )
+            return FakeUpdateResult(rowcount)
+        return FakeTripResult(self.trip)
+
+    async def commit(self) -> None:
+        self.committed_states.append(
+            (self.trip.status, self.trip.processing_status)
+        )
+        commit_index = self.commit_count
+        self.commit_count += 1
+        if commit_index < len(self.commit_errors):
+            error = self.commit_errors[commit_index]
+            if error is not None:
+                raise error
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
 
 
 def test_start_request_accepts_consent_and_supported_vehicle() -> None:
@@ -139,6 +211,299 @@ def test_ingest_rolls_back_when_commit_fails() -> None:
     assert exc_info.value is session.commit_error
     assert exc_info.value.__cause__ is session.rollback_error
     assert session.rollback_called
+
+
+def test_trip_end_enqueues_after_committing_completion(monkeypatch) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=None,
+        status="active",
+        processing_status="not_required",
+    )
+    session = FakeTripSession(trip)
+    enqueued = []
+
+    def fake_delay(trip_arg: str) -> None:
+        assert session.commit_count == 2
+        assert session.committed_states[0] == ("completed", "pending")
+        assert trip.processing_status == "enqueueing"
+        enqueued.append(trip_arg)
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=fake_delay),
+    )
+
+    result = asyncio.run(
+        trips.end_trip(
+            request=EndTripRequest(
+                trip_id=trip_id,
+                ended_at=(started_at + timedelta(minutes=1)).isoformat(),
+            ),
+            http_request=_http_request(),
+            device=SimpleNamespace(anon_id="anon-test"),
+            session=session,
+        )
+    )
+
+    assert result["processing_status"] == "queued"
+    assert trip.status == "completed"
+    assert trip.processing_status == "queued"
+    assert session.commit_count == 3
+    assert session.rollback_count == 0
+    assert enqueued == [str(trip_id)]
+    assert session.statements[0]._for_update_arg is not None
+
+
+def test_trip_end_keeps_completion_when_enqueue_fails(monkeypatch) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=None,
+        status="active",
+        processing_status="not_required",
+    )
+    session = FakeTripSession(trip)
+
+    def failing_delay(_trip_arg: str) -> None:
+        raise RuntimeError("broker unavailable")
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=failing_delay),
+    )
+
+    with pytest.raises(RuntimeError, match="broker unavailable"):
+        asyncio.run(
+            trips.end_trip(
+                request=EndTripRequest(
+                    trip_id=trip_id,
+                    ended_at=(started_at + timedelta(minutes=1)).isoformat(),
+                ),
+                http_request=_http_request(),
+                device=SimpleNamespace(anon_id="anon-test"),
+                session=session,
+            )
+        )
+
+    assert trip.status == "completed"
+    assert trip.processing_status == "pending"
+    assert session.commit_count == 3
+    assert session.rollback_count == 0
+
+
+def test_trip_end_initial_completion_commit_failure_prevents_enqueue(
+    monkeypatch,
+) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=None,
+        status="active",
+        processing_status="not_required",
+    )
+    session = FakeTripSession(
+        trip,
+        commit_errors=[SQLAlchemyError("completion commit failed")],
+    )
+
+    def unexpected_delay(_trip_arg: str) -> None:
+        raise AssertionError("enqueue must not run")
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=unexpected_delay),
+    )
+
+    with pytest.raises(SQLAlchemyError, match="completion commit failed"):
+        asyncio.run(
+            trips.end_trip(
+                request=EndTripRequest(
+                    trip_id=trip_id,
+                    ended_at=(started_at + timedelta(minutes=1)).isoformat(),
+                ),
+                http_request=_http_request(),
+                device=SimpleNamespace(anon_id="anon-test"),
+                session=session,
+            )
+        )
+
+    assert trip.status == "completed"
+    assert trip.processing_status == "pending"
+    assert session.commit_count == 1
+
+
+def test_trip_end_retries_pending_processing(monkeypatch) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=started_at + timedelta(minutes=1),
+        status="completed",
+        processing_status="pending",
+    )
+    session = FakeTripSession(trip)
+    enqueued = []
+
+    def fake_delay(trip_arg: str) -> None:
+        enqueued.append(trip_arg)
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=fake_delay),
+    )
+
+    result = asyncio.run(
+        trips.end_trip(
+            request=EndTripRequest(
+                trip_id=trip_id,
+                ended_at=trip.ended_at.isoformat(),
+            ),
+            http_request=_http_request(),
+            device=SimpleNamespace(anon_id="anon-test"),
+            session=session,
+        )
+    )
+
+    assert result["processing_status"] == "queued"
+    assert trip.processing_status == "queued"
+    assert session.commit_count == 2
+    assert enqueued == [str(trip_id)]
+
+
+def test_trip_end_does_not_reenqueue_queued_processing(monkeypatch) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=started_at + timedelta(minutes=1),
+        status="completed",
+        processing_status="queued",
+    )
+    session = FakeTripSession(trip)
+
+    def unexpected_delay(_trip_arg: str) -> None:
+        raise AssertionError("queued processing must not be enqueued again")
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=unexpected_delay),
+    )
+
+    result = asyncio.run(
+        trips.end_trip(
+            request=EndTripRequest(
+                trip_id=trip_id,
+                ended_at=trip.ended_at.isoformat(),
+            ),
+            http_request=_http_request(),
+            device=SimpleNamespace(anon_id="anon-test"),
+            session=session,
+        )
+    )
+
+    assert result["processing_status"] == "already_queued"
+    assert session.commit_count == 0
+
+
+def test_worker_completion_is_not_overwritten_with_queued(monkeypatch) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=started_at + timedelta(minutes=1),
+        status="completed",
+        processing_status="pending",
+    )
+    session = FakeTripSession(trip)
+    session.update_rowcounts = [1, 0]
+
+    def worker_delay(_trip_arg: str) -> None:
+        trip.processing_status = "completed"
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=worker_delay),
+    )
+
+    result = asyncio.run(
+        trips.end_trip(
+            request=EndTripRequest(
+                trip_id=trip_id,
+                ended_at=trip.ended_at.isoformat(),
+            ),
+            http_request=_http_request(),
+            device=SimpleNamespace(anon_id="anon-test"),
+            session=session,
+        )
+    )
+
+    assert result["processing_status"] == "already_queued"
+    assert trip.processing_status == "completed"
+    assert session.commit_count == 2
+
+
+def test_trip_end_does_not_reenqueue_when_concurrent_claim_lost(
+    monkeypatch,
+) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=started_at + timedelta(minutes=1),
+        status="completed",
+        processing_status="pending",
+    )
+    session = FakeTripSession(trip, claim_rowcount=0)
+
+    def unexpected_delay(_trip_arg: str) -> None:
+        raise AssertionError("the concurrent claim winner must enqueue")
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=unexpected_delay),
+    )
+
+    result = asyncio.run(
+        trips.end_trip(
+            request=EndTripRequest(
+                trip_id=trip_id,
+                ended_at=trip.ended_at.isoformat(),
+            ),
+            http_request=_http_request(),
+            device=SimpleNamespace(anon_id="anon-test"),
+            session=session,
+        )
+    )
+
+    assert result["processing_status"] == "already_queued"
+    assert session.commit_count == 0
+    assert session.rollback_count == 1
 
 
 def test_first_and_last_200_metres_are_trimmed() -> None:
@@ -289,11 +654,39 @@ def test_completed_trip_task_reports_pipeline_failure(monkeypatch, caplog) -> No
 def test_completed_trip_celery_retry_configuration() -> None:
     task = tasks.process_completed_trip
 
+    assert task.name == "intrasense.process_completed_trip"
     assert task.max_retries == 3
     assert task.retry_backoff is True
     assert task.retry_backoff_max == 60
     assert task.retry_jitter is True
     assert tasks.MLProcessingError in task.autoretry_for
+
+
+def test_completed_trip_task_marks_processing_completed(monkeypatch) -> None:
+    trip = SimpleNamespace(
+        trip_id=uuid4(),
+        status="completed",
+        processing_status="queued",
+    )
+    session = FakeTripSession(trip)
+
+    class FakeSessionContext:
+        async def __aenter__(self) -> FakeTripSession:
+            return session
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        tasks,
+        "SessionFactory",
+        lambda: FakeSessionContext(),
+    )
+
+    asyncio.run(tasks._mark_trip_processing_completed(str(trip.trip_id)))
+
+    assert trip.processing_status == "completed"
+    assert session.commit_count == 1
 
 
 def test_completed_trip_retry_exhaustion_is_celery_failure(monkeypatch) -> None:

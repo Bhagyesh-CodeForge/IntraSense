@@ -26,6 +26,12 @@ class Trip(Base):
         DateTime(timezone=True), nullable=True
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    processing_status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="not_required",
+        server_default="not_required",
+    )
     provenance: Mapped[str] = mapped_column(
         String(16), nullable=False, default="real"
     )
@@ -40,6 +46,11 @@ class Trip(Base):
         CheckConstraint(
             "status IN ('active', 'completed', 'cancelled')",
             name="ck_trips_status",
+        ),
+        CheckConstraint(
+            "processing_status IN "
+            "('not_required', 'pending', 'enqueueing', 'queued', 'completed')",
+            name="ck_trips_processing_status",
         ),
         CheckConstraint(
             "provenance IN ('real', 'synthetic')",

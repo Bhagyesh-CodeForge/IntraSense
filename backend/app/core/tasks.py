@@ -153,12 +153,29 @@ async def _process_completed_trip(trip_id: str) -> dict:
             }
             for ping in pings
         ]
-    return _execute_ml_pipeline(
+    result = _execute_ml_pipeline(
         str(trip.trip_id),
         trip.anon_id,
         device.vehicle_type,
         rows,
     )
+    if result["processing_status"] in {"completed", "skipped"}:
+        await _mark_trip_processing_completed(str(trip.trip_id))
+    return result
+
+
+async def _mark_trip_processing_completed(trip_id: str) -> None:
+    trip_uuid = UUID(trip_id)
+    async with SessionFactory() as session:
+        trip = (
+            await session.execute(
+                select(Trip).where(Trip.trip_id == trip_uuid)
+            )
+        ).scalar_one_or_none()
+        if trip is None or trip.status != "completed":
+            return
+        trip.processing_status = "completed"
+        await session.commit()
 
 
 @celery_app.task(

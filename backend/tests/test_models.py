@@ -38,6 +38,7 @@ def test_ping_is_timescale_compatible_and_spatial() -> None:
 
 
 def test_trip_device_report_relationship_definitions() -> None:
+    assert "processing_status" in Trip.__table__.c
     assert Trip.device.property.mapper.class_ is Device
     assert Trip.pings.property.mapper.class_ is Ping
     assert Trip.reports.property.mapper.class_ is Report
@@ -51,7 +52,12 @@ def test_database_constraints_cover_vehicle_and_provenance_values() -> None:
     report_names = {constraint.name for constraint in Report.__table__.constraints}
 
     assert "ck_devices_vehicle_type" in device_names
-    assert {"ck_trips_status", "ck_trips_provenance", "ck_trips_time_range"} <= trip_names
+    assert {
+        "ck_trips_status",
+        "ck_trips_processing_status",
+        "ck_trips_provenance",
+        "ck_trips_time_range",
+    } <= trip_names
     assert "ck_pings_lat" in ping_names
     assert "ck_pings_lon" in ping_names
     assert "ck_pings_event_type" in ping_names
@@ -62,4 +68,4 @@ def test_alembic_initial_revision_is_discoverable() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     heads = script.get_heads()
 
-    assert heads == ["7e2b4c1a9d5f"]
+    assert heads == ["a4e8c9d2f1b7"]

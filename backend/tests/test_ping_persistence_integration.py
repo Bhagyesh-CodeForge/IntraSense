@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.api.v1.schemas import IngestPingsRequest
+import app.api.v1.trips as trips
+from app.api.v1.schemas import EndTripRequest, IngestPingsRequest
 from app.api.v1.trips import ingest_pings
 from app.core.config import settings
 from app.models.device import Device
@@ -72,7 +73,9 @@ def _assert_isolated_test_database(test_database_url: str) -> None:
 
 
 @pytest.mark.integration
-def test_ping_persists_and_is_retrievable_in_a_new_session() -> None:
+def test_ping_persists_and_is_retrievable_in_a_new_session(
+    monkeypatch,
+) -> None:
     test_database_url = os.getenv("INTRASENSE_TEST_DATABASE_URL")
     if not test_database_url:
         pytest.skip("INTRASENSE_TEST_DATABASE_URL is not configured")
@@ -142,6 +145,26 @@ def test_ping_persists_and_is_retrievable_in_a_new_session() -> None:
                     session=session,
                 )
                 assert result == {"accepted": 1, "duplicates": 0}
+
+            def failing_delay(_trip_id: str) -> None:
+                raise RuntimeError("broker unavailable")
+
+            monkeypatch.setattr(
+                trips,
+                "process_completed_trip",
+                SimpleNamespace(delay=failing_delay),
+            )
+            async with session_factory() as session:
+                with pytest.raises(RuntimeError, match="broker unavailable"):
+                    await trips.end_trip(
+                        request=EndTripRequest(
+                            trip_id=trip_id,
+                            ended_at=(timestamp + timedelta(minutes=1)).isoformat(),
+                        ),
+                        http_request=http_request,
+                        device=SimpleNamespace(anon_id=anon_id),
+                        session=session,
+                    )
 
             async with session_factory() as session:
                 persisted = (
