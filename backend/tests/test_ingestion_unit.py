@@ -53,18 +53,28 @@ class FakeTripSession:
         *,
         claim_rowcount: int = 1,
         commit_errors: list[Exception | None] | None = None,
+        execute_errors: list[Exception | None] | None = None,
     ) -> None:
         self.trip = trip
         self.claim_rowcount = claim_rowcount
         self.commit_errors = commit_errors or []
+        self.execute_errors = execute_errors or []
         self.commit_count = 0
         self.rollback_count = 0
         self.statement = None
         self.statements = []
         self.committed_states = []
         self.update_rowcounts = []
+        self.database_status = trip.processing_status
+        self.execute_count = 0
 
     async def execute(self, statement: object) -> FakeTripResult:
+        execute_index = self.execute_count
+        self.execute_count += 1
+        if execute_index < len(self.execute_errors):
+            error = self.execute_errors[execute_index]
+            if error is not None:
+                raise error
         self.statement = statement
         self.statements.append(statement)
         if getattr(statement, "is_update", False):
@@ -440,7 +450,7 @@ def test_worker_completion_is_not_overwritten_with_queued(monkeypatch) -> None:
     session.update_rowcounts = [1, 0]
 
     def worker_delay(_trip_arg: str) -> None:
-        trip.processing_status = "completed"
+        session.database_status = "completed"
 
     monkeypatch.setattr(
         trips,
@@ -461,8 +471,99 @@ def test_worker_completion_is_not_overwritten_with_queued(monkeypatch) -> None:
     )
 
     assert result["processing_status"] == "already_queued"
-    assert trip.processing_status == "completed"
+    assert session.database_status == "completed"
     assert session.commit_count == 2
+
+
+def test_worker_completion_is_not_overwritten_by_failed_queued_commit(
+    monkeypatch,
+) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=started_at + timedelta(minutes=1),
+        status="completed",
+        processing_status="pending",
+    )
+    session = FakeTripSession(
+        trip,
+        commit_errors=[None, SQLAlchemyError("queued commit failed")],
+    )
+    session.update_rowcounts = [1, 1, 0]
+
+    def worker_delay(_trip_arg: str) -> None:
+        session.database_status = "completed"
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=worker_delay),
+    )
+
+    with pytest.raises(SQLAlchemyError, match="queued commit failed"):
+        asyncio.run(
+            trips.end_trip(
+                request=EndTripRequest(
+                    trip_id=trip_id,
+                    ended_at=trip.ended_at.isoformat(),
+                ),
+                http_request=_http_request(),
+                device=SimpleNamespace(anon_id="anon-test"),
+                session=session,
+            )
+        )
+
+    assert session.database_status == "completed"
+    assert session.commit_count == 3
+    assert session.rollback_count == 1
+
+
+def test_failed_queued_commit_remains_primary_when_recovery_fails(
+    monkeypatch,
+) -> None:
+    trip_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=started_at,
+        ended_at=started_at + timedelta(minutes=1),
+        status="completed",
+        processing_status="pending",
+    )
+    recovery_error = SQLAlchemyError("recovery failed")
+    session = FakeTripSession(
+        trip,
+        commit_errors=[None, SQLAlchemyError("queued commit failed")],
+        execute_errors=[None, None, None, recovery_error],
+    )
+    session.update_rowcounts = [1, 1]
+
+    monkeypatch.setattr(
+        trips,
+        "process_completed_trip",
+        SimpleNamespace(delay=lambda _trip_arg: None),
+    )
+
+    with pytest.raises(SQLAlchemyError) as exc_info:
+        asyncio.run(
+            trips.end_trip(
+                request=EndTripRequest(
+                    trip_id=trip_id,
+                    ended_at=trip.ended_at.isoformat(),
+                ),
+                http_request=_http_request(),
+                device=SimpleNamespace(anon_id="anon-test"),
+                session=session,
+            )
+        )
+
+    assert str(exc_info.value) == "queued commit failed"
+    assert exc_info.value.__cause__ is recovery_error
+    assert session.rollback_count == 2
 
 
 def test_trip_end_does_not_reenqueue_when_concurrent_claim_lost(

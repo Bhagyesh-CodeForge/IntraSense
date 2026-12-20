@@ -80,7 +80,22 @@ async def _enqueue_completed_trip(
             await session.rollback()
         except Exception as rollback_error:
             raise commit_error from rollback_error
-        trip.processing_status = "pending"
+        try:
+            recovery = await session.execute(
+                update(Trip)
+                .where(
+                    Trip.trip_id == trip.trip_id,
+                    Trip.processing_status == "enqueueing",
+                )
+                .values(processing_status="pending")
+                .execution_options(synchronize_session=False)
+            )
+        except Exception as recovery_error:
+            try:
+                await session.rollback()
+            except Exception as rollback_error:
+                raise commit_error from rollback_error
+            raise commit_error from recovery_error
         try:
             await session.commit()
         except Exception as pending_commit_error:
@@ -89,6 +104,8 @@ async def _enqueue_completed_trip(
             except Exception as rollback_error:
                 raise commit_error from rollback_error
             raise commit_error from pending_commit_error
+        if recovery.rowcount == 1:
+            trip.processing_status = "pending"
         raise
 
     return queued.rowcount == 1
