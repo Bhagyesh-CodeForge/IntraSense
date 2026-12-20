@@ -5,7 +5,6 @@ import logging
 from uuid import UUID
 
 from celery import Celery
-import pandas as pd
 from sqlalchemy import select
 
 from app.core.config import settings
@@ -13,8 +12,6 @@ from app.db.session import SessionFactory
 from app.models.device import Device
 from app.models.ping import Ping
 from app.models.trip import Trip
-from app.ml.adapter import build_ml_payload, trim_trip_edges
-from app.ml.engine import run_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +48,22 @@ ML_OUTPUT_COLLECTIONS = (
 )
 
 
+def run_pipeline(*args, **kwargs):
+    from app.ml.engine import run_pipeline as execute_pipeline
+
+    return execute_pipeline(*args, **kwargs)
+
+
 def _execute_ml_pipeline(
     trip_id: str,
     anon_id: str,
     vehicle_type: str,
     rows: list[dict],
 ) -> dict:
+    import pandas as pd
+
+    from app.ml.adapter import build_ml_payload, trim_trip_edges
+
     trimmed = trim_trip_edges(rows, settings.trip_trim_distance_m)
     payload = build_ml_payload(anon_id, trip_id, vehicle_type, trimmed)
 

@@ -1,7 +1,10 @@
 """Unit tests for validation and the ML privacy boundary."""
 
 import asyncio
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -51,6 +54,20 @@ def test_ping_request_rejects_invalid_coordinates_speed_heading() -> None:
 def test_naive_timestamp_is_rejected() -> None:
     with pytest.raises(ValidationError):
         EndTripRequest(trip_id=uuid4(), ended_at=datetime.now())
+
+
+def test_trip_router_import_does_not_load_ml_dependencies() -> None:
+    code = (
+        "import sys;"
+        "import app.api.v1.trips;"
+        "assert 'pandas' not in sys.modules;"
+        "assert 'app.ml.engine' not in sys.modules"
+    )
+    subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
 
 
 def test_ingest_rolls_back_when_commit_fails() -> None:
