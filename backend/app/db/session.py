@@ -19,4 +19,11 @@ SessionFactory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commi
 
 async def get_db() -> AsyncIterator[AsyncSession]:
     async with SessionFactory() as session:
-        yield session
+        try:
+            yield session
+        except Exception as request_error:
+            try:
+                await session.rollback()
+            except Exception as rollback_error:
+                raise request_error from rollback_error
+            raise

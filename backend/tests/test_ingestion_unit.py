@@ -1,11 +1,16 @@
 """Unit tests for validation and the ML privacy boundary."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.requests import Request
 
+from app.api.v1.trips import ingest_pings
 from app.api.v1.schemas import EndTripRequest, IngestPingsRequest, StartTripRequest
 from app.ml.adapter import build_ml_payload, trim_trip_edges
 import app.core.tasks as tasks
@@ -46,6 +51,77 @@ def test_ping_request_rejects_invalid_coordinates_speed_heading() -> None:
 def test_naive_timestamp_is_rejected() -> None:
     with pytest.raises(ValidationError):
         EndTripRequest(trip_id=uuid4(), ended_at=datetime.now())
+
+
+def test_ingest_rolls_back_when_commit_fails() -> None:
+    timestamp = datetime.now(timezone.utc)
+    trip_id = uuid4()
+    request = IngestPingsRequest(
+        trip_id=trip_id,
+        pings=[{
+            "ping_id": str(uuid4()),
+            "timestamp": timestamp.isoformat(),
+            "lat": 18.5204,
+            "lon": 73.8567,
+            "speed_kmh": 24.5,
+        }],
+    )
+    trip = SimpleNamespace(
+        trip_id=trip_id,
+        anon_id="anon-test",
+        started_at=timestamp - timedelta(minutes=1),
+        status="active",
+    )
+
+    class FakeResult:
+        def scalar_one_or_none(self) -> object:
+            return trip
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.execute_count = 0
+            self.rollback_called = False
+            self.commit_error = SQLAlchemyError("commit failed")
+            self.rollback_error = SQLAlchemyError("rollback failed")
+
+        async def execute(self, _statement: object) -> object:
+            self.execute_count += 1
+            if self.execute_count == 1:
+                return FakeResult()
+            return SimpleNamespace(rowcount=1)
+
+        async def commit(self) -> None:
+            raise self.commit_error
+
+        async def rollback(self) -> None:
+            self.rollback_called = True
+            raise self.rollback_error
+
+    session = FakeSession()
+    http_request = Request({
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/ingest/pings",
+        "headers": [],
+        "client": ("127.0.0.1", 1234),
+        "scheme": "http",
+        "server": ("test", 80),
+        "query_string": b"",
+    })
+
+    with pytest.raises(SQLAlchemyError) as exc_info:
+        asyncio.run(
+            ingest_pings(
+                request=request,
+                http_request=http_request,
+                device=SimpleNamespace(anon_id="anon-test"),
+                session=session,
+            )
+        )
+
+    assert exc_info.value is session.commit_error
+    assert exc_info.value.__cause__ is session.rollback_error
+    assert session.rollback_called
 
 
 def test_first_and_last_200_metres_are_trimmed() -> None:

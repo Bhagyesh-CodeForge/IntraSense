@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from geoalchemy2 import WKTElement
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas import (
@@ -146,8 +147,15 @@ async def ingest_pings(
     statement = statement.on_conflict_do_nothing(
         index_elements=["ping_id", "timestamp"]
     )
-    result = await session.execute(statement)
-    await session.commit()
+    try:
+        result = await session.execute(statement)
+        await session.commit()
+    except SQLAlchemyError as database_error:
+        try:
+            await session.rollback()
+        except Exception as rollback_error:
+            raise database_error from rollback_error
+        raise
 
     accepted = max(0, int(result.rowcount))
     duplicates = len(rows) - accepted
