@@ -8,11 +8,18 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import settings
+from app.core.database import build_database_connection
 from app import models  # noqa: F401
 from app.models.base import Base
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
+database_url, connect_args = build_database_connection(
+    settings.migration_database_url
+)
+config.set_main_option(
+    "sqlalchemy.url",
+    database_url.render_as_string(hide_password=False).replace("%", "%%"),
+)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
@@ -30,7 +37,8 @@ def include_object(object, name, type_, reflected, compare_to):
 
 
 def run_migrations_offline() -> None:
-    context.configure(url=settings.database_url, target_metadata=target_metadata,
+    context.configure(url=database_url.render_as_string(hide_password=False),
+                      target_metadata=target_metadata,
                       include_object=include_object,
                       literal_binds=True, dialect_opts={"paramstyle": "named"})
     with context.begin_transaction():
@@ -51,6 +59,7 @@ async def run_async_migrations() -> None:
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.", poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

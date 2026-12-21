@@ -13,7 +13,9 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
-    database_url: str
+    database_url: str | None = None
+    neon_direct_database_url: str | None = None
+    neon_pooled_database_url: str | None = None
     ingestion_rate_limit_per_minute: int = 120
     lifecycle_rate_limit_per_minute: int = 30
     ingestion_max_batch_size: int = 500
@@ -27,6 +29,31 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def application_database_url(self) -> str:
+        url = self.neon_pooled_database_url or self.database_url
+
+        if not url or not url.strip():
+            raise ValueError(
+                "Database URL is missing. Configure "
+                "NEON_POOLED_DATABASE_URL or DATABASE_URL."
+            )
+
+        return url.strip()
+
+
+    @property
+    def migration_database_url(self) -> str:
+        url = self.neon_direct_database_url or self.database_url
+
+        if not url or not url.strip():
+            raise ValueError(
+                "Migration database URL is missing. Configure "
+                "NEON_DIRECT_DATABASE_URL or DATABASE_URL."
+            )
+
+        return url.strip()
 
 
 settings = Settings()

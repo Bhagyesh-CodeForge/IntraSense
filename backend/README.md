@@ -25,6 +25,8 @@ On macOS or Linux, create/activate the environment with `python3.12 -m venv .ven
 
 `backend/.env` configures the locally running FastAPI process, including `DATABASE_URL`. The repository root `.env` is separate and is consumed by Docker Compose to configure PostgreSQL. Set the same local database password in the async URL (`postgresql+asyncpg://...`) that you configured in the root `.env`. Do not commit either `.env` file.
 
+For hosted Neon environments, set `NEON_POOLED_DATABASE_URL` for FastAPI and `NEON_DIRECT_DATABASE_URL` for Alembic. FastAPI prefers the pooled Neon URL and falls back to `DATABASE_URL`; Alembic prefers the direct Neon URL and falls back to `DATABASE_URL`. Neon URLs use certificate-verified TLS with hostname checking. Local Docker URLs do not require Neon-specific SSL configuration.
+
 Start PostgreSQL from the repository root with `docker compose -p intrasense-db up -d db` before checking the database endpoint.
 
 ## Run the development server
@@ -59,7 +61,7 @@ python -m pytest -m "not integration"
 
 ## Alembic migrations
 
-Alembic reads `DATABASE_URL` from `backend/.env`. From `backend/`, inspect the current revision state with:
+Alembic reads `NEON_DIRECT_DATABASE_URL` when present, otherwise `DATABASE_URL`, from `backend/.env`. From `backend/`, inspect the current revision state with:
 
 ```bash
 alembic current
