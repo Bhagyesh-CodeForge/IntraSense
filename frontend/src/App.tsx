@@ -33,6 +33,7 @@ import ReportsExport from "./components/ReportsExport";
 import Simulation from "./components/Simulation";
 import DriverInterface from "./components/DriverInterface";
 import CommuterInterface from "./components/commuter/CommuterInterface";
+import LandingPage from "./components/LandingPage";
 
 type Screen = "overview" | "live-mobility" | "route-explorer" | "demand-analytics" | "congestion-analysis" | "stop-explorer" | "transit-gap-analysis" | "reports-export" | "simulation";
 
@@ -452,6 +453,9 @@ function App() {
     Screen
   >("overview");
   const [search, setSearch] = useState("");
+  if (window.location.pathname === "/") {
+    return <LandingPage />;
+  }
   if (window.location.pathname === "/driver" || window.location.pathname === "/driver/") {
     return <DriverInterface />;
   }
