@@ -21,12 +21,16 @@ def trim_trip_edges(
     pings: list[dict],
     trim_distance_m: float = 200.0,
 ) -> list[dict]:
-    """Remove the first and last 200 metres of an ordered trajectory."""
+    """Remove the first and last 200 metres of an ordered trajectory.
+
+    A trajectory that cannot reach the trim distance from both ends is too
+    short to retain a useful middle section and returns an empty list.
+    """
     ordered = sorted(pings, key=lambda ping: ping["timestamp"])
     if len(ordered) < 2:
         return []
 
-    start_index = 0
+    start_index = None
     cumulative = 0.0
     for index in range(1, len(ordered)):
         cumulative += _distance_m(
@@ -39,7 +43,7 @@ def trim_trip_edges(
             start_index = index
             break
 
-    end_index = len(ordered) - 1
+    end_index = None
     cumulative = 0.0
     for index in range(len(ordered) - 1, 0, -1):
         cumulative += _distance_m(
@@ -52,9 +56,12 @@ def trim_trip_edges(
             end_index = index - 1
             break
 
-    if start_index > end_index:
+    if start_index is None or end_index is None or start_index > end_index:
         return []
-    return ordered[start_index : end_index + 1]
+    retained = ordered[start_index : end_index + 1]
+    if len(retained) < 2:
+        return []
+    return retained
 
 
 def build_ml_payload(
@@ -69,21 +76,25 @@ def build_ml_payload(
         timestamp = ping["timestamp"]
         if timestamp.tzinfo is not None:
             timestamp = timestamp.astimezone(timezone.utc)
-        payload.append(
-            {
-                "anon_id": anon_id,
-                "trip_id": trip_id,
-                "vehicle_type": vehicle_type,
-                "timestamp": timestamp.isoformat(),
-                "lat": ping["lat"],
-                "lon": ping["lon"],
-                "speed_kmh": ping["speed_kmh"],
-                "heading": ping.get("heading"),
-                "accuracy_m": ping.get("accuracy_m"),
-                "passenger_load": ping.get("passenger_load"),
-                "road_segment_id": ping.get("road_segment_id"),
-                "free_flow_speed_kmh": ping.get("free_flow_speed_kmh"),
-                "event_type": ping.get("event_type"),
-            }
-        )
+        row = {
+            "anon_id": anon_id,
+            "trip_id": trip_id,
+            "vehicle_type": vehicle_type,
+            "timestamp": timestamp.isoformat(),
+            "lat": ping["lat"],
+            "lon": ping["lon"],
+            "speed_kmh": ping["speed_kmh"],
+        }
+        for field in (
+            "heading",
+            "accuracy_m",
+            "passenger_load",
+            "road_segment_id",
+            "free_flow_speed_kmh",
+            "event_type",
+        ):
+            value = ping.get(field)
+            if value is not None:
+                row[field] = value
+        payload.append(row)
     return payload

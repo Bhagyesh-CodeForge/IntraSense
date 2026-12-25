@@ -59,6 +59,7 @@ def _execute_ml_pipeline(
     anon_id: str,
     vehicle_type: str,
     rows: list[dict],
+    provenance: str = "synthetic",
 ) -> dict:
     import pandas as pd
 
@@ -82,6 +83,7 @@ def _execute_ml_pipeline(
             pd.DataFrame(payload),
             formal_stops=None,
             train_model=False,
+            provenance=provenance,
         )
     except Exception as exc:
         logger.exception("ML pipeline failed for completed trip %s", trip_id)
@@ -158,6 +160,7 @@ async def _process_completed_trip(trip_id: str) -> dict:
         trip.anon_id,
         device.vehicle_type,
         rows,
+        provenance=trip.provenance,
     )
     if result["processing_status"] in {"completed", "skipped"}:
         await _mark_trip_processing_completed(str(trip.trip_id))

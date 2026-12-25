@@ -394,7 +394,8 @@ def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def run_pipeline(pings: pd.DataFrame, formal_stops: pd.DataFrame | None = None,
-                 artifact_dir: str = "artifacts", train_model: bool = True) -> dict:
+                 artifact_dir: str = "artifacts", train_model: bool = True,
+                 provenance: str = "synthetic") -> dict:
     """
     Main backend entry point. Pass one completed trip or a batch of trips.
     Returns JSON-serializable results for backend persistence.
@@ -411,16 +412,39 @@ def run_pipeline(pings: pd.DataFrame, formal_stops: pd.DataFrame | None = None,
     training = train_forecaster(demand, artifact_dir) if train_model else {
         "status": "not_requested"
     }
+    demand_kinds = set(demand["event_kind"]) if not demand.empty else set()
+    has_labelled_demand = bool(demand_kinds.intersection({"pickup", "dropoff"}))
+    has_dwell_proxy = "dwell_proxy" in demand_kinds
+    if has_labelled_demand and has_dwell_proxy:
+        demand_estimation = "mixed"
+        demand_semantics = (
+            "pickup/dropoff labels and dwell-event proxy; "
+            "proxy rows are estimated stop activity, "
+            "not passenger boarding counts"
+        )
+    elif has_labelled_demand:
+        demand_estimation = "labelled"
+        demand_semantics = "pickup/dropoff labels"
+    elif has_dwell_proxy:
+        demand_estimation = "dwell_proxy"
+        demand_semantics = (
+            "dwell-event proxy; estimated stop activity, "
+            "not passenger boarding counts"
+        )
+    else:
+        demand_estimation = "none"
+        demand_semantics = "no demand events"
+
     return {
         "metadata": {
             "input_ping_count": int(len(pings)),
             "clean_ping_count": int(len(clean)),
             "trip_count": int(clean["trip_id"].nunique()),
-            "synthetic_prototype": True,
-            "demand_semantics": (
-                "pickup/dropoff labels" if "event_type" in clean.columns
-                else "dwell-event proxy; not passenger boarding counts"
-            )
+            "input_provenance": provenance,
+            "algorithm_type": "prototype",
+            "synthetic_prototype": provenance == "synthetic",
+            "demand_estimation": demand_estimation,
+            "demand_semantics": demand_semantics,
         },
         "clean_pings": _records(clean),
         "stop_events": _records(stop_events),

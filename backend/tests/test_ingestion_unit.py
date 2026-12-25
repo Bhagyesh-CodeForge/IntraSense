@@ -9,13 +9,16 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import pandas as pd
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request
 
 import app.api.v1.trips as trips
+import app.ml.engine as engine
 from app.api.v1.trips import ingest_pings
 from app.api.v1.schemas import EndTripRequest, IngestPingsRequest, StartTripRequest
+from app.ml.engine import congestion_analysis, estimate_demand, run_pipeline
 from app.ml.adapter import build_ml_payload, trim_trip_edges
 import app.core.tasks as tasks
 
@@ -615,8 +618,29 @@ def test_first_and_last_200_metres_are_trimmed() -> None:
         for i in range(6)
     ]
     trimmed = trim_trip_edges(pings, 200)
-    assert pings[0] not in trimmed
-    assert pings[-1] not in trimmed
+    assert trimmed == pings[2:4]
+
+
+def test_short_trip_does_not_return_untrimmed_endpoints() -> None:
+    start = datetime.now(timezone.utc)
+    pings = [
+        {"timestamp": start + timedelta(seconds=i * 10), "lat": 18.5 + i * 0.0001,
+         "lon": 73.85, "speed_kmh": 20}
+        for i in range(3)
+    ]
+
+    assert trim_trip_edges(pings, 200) == []
+
+
+def test_one_retained_ping_is_not_processed() -> None:
+    start = datetime.now(timezone.utc)
+    pings = [
+        {"timestamp": start + timedelta(seconds=i * 10), "lat": 18.5 + i * 0.0018,
+         "lon": 73.85, "speed_kmh": 20}
+        for i in range(3)
+    ]
+
+    assert trim_trip_edges(pings, 200) == []
 
 
 def test_ml_payload_uses_contract_field_names_and_utc() -> None:
@@ -632,9 +656,152 @@ def test_ml_payload_uses_contract_field_names_and_utc() -> None:
     assert set(payload[0]) == {
         "anon_id", "trip_id", "vehicle_type", "timestamp", "lat", "lon",
         "speed_kmh", "heading", "accuracy_m", "passenger_load",
-        "road_segment_id", "free_flow_speed_kmh", "event_type",
     }
     assert payload[0]["timestamp"].endswith("+00:00")
+
+
+def test_ml_payload_preserves_valid_optional_values() -> None:
+    timestamp = datetime.now(timezone.utc)
+    payload = build_ml_payload(
+        "anon-test",
+        str(uuid4()),
+        "shared_auto",
+        [{
+            "timestamp": timestamp,
+            "lat": 18.5,
+            "lon": 73.85,
+            "speed_kmh": 24.5,
+            "heading": 180,
+            "accuracy_m": 8,
+            "passenger_load": "half",
+            "road_segment_id": "SEG-1",
+            "free_flow_speed_kmh": 35,
+            "event_type": "pickup",
+        }],
+    )
+
+    assert payload[0]["heading"] == 180
+    assert payload[0]["accuracy_m"] == 8
+    assert payload[0]["passenger_load"] == "half"
+    assert payload[0]["road_segment_id"] == "SEG-1"
+    assert payload[0]["free_flow_speed_kmh"] == 35
+    assert payload[0]["event_type"] == "pickup"
+
+
+def test_payload_without_road_segment_uses_engine_fallback() -> None:
+    payload = build_ml_payload(
+        "anon-test",
+        str(uuid4()),
+        "shared_auto",
+        [{
+            "timestamp": datetime.now(timezone.utc),
+            "lat": 18.5,
+            "lon": 73.85,
+            "speed_kmh": 24.5,
+            "road_segment_id": None,
+            "free_flow_speed_kmh": None,
+        }],
+    )
+
+    assert "road_segment_id" not in payload[0]
+    assert "free_flow_speed_kmh" not in payload[0]
+    congestion = congestion_analysis(pd.DataFrame(payload))
+    assert congestion["road_segment_id"].notna().all()
+
+
+def test_demand_distinguishes_labels_from_dwell_proxy() -> None:
+    timestamp = datetime.now(timezone.utc)
+    clean = pd.DataFrame([{
+        "lat": 18.5,
+        "lon": 73.85,
+        "timestamp": timestamp,
+        "event_type": "pickup",
+        "vehicle_type": "shared_auto",
+    }])
+    stop_events = pd.DataFrame([{
+        "lat": 18.5,
+        "lon": 73.85,
+        "arrival_time": timestamp.isoformat(),
+        "vehicle_type": "shared_auto",
+    }])
+
+    labelled = estimate_demand(clean, stop_events)
+    assert set(labelled["event_kind"]) == {"pickup"}
+
+    clean["event_type"] = None
+    proxy = estimate_demand(clean, stop_events)
+    assert set(proxy["event_kind"]) == {"dwell_proxy"}
+
+    clean["event_type"] = "unsupported"
+    unsupported = estimate_demand(clean, stop_events)
+    assert set(unsupported["event_kind"]) == {"dwell_proxy"}
+
+
+def test_pipeline_metadata_identifies_mixed_demand(monkeypatch) -> None:
+    timestamp = datetime.now(timezone.utc)
+    pings = pd.DataFrame([
+        {
+            "anon_id": "anon-test",
+            "trip_id": "trip-test",
+            "vehicle_type": "shared_auto",
+            "timestamp": timestamp,
+            "lat": 18.5,
+            "lon": 73.85,
+            "speed_kmh": 20,
+        }
+    ])
+    mixed_demand = pd.DataFrame([
+        {
+            "hour": timestamp.isoformat(),
+            "grid_lat": 18.5,
+            "grid_lon": 73.85,
+            "event_kind": "pickup",
+            "vehicle_type": "shared_auto",
+            "event_count": 1,
+        },
+        {
+            "hour": timestamp.isoformat(),
+            "grid_lat": 18.5,
+            "grid_lon": 73.85,
+            "event_kind": "dwell_proxy",
+            "vehicle_type": "shared_auto",
+            "event_count": 1,
+        },
+    ])
+
+    monkeypatch.setattr(engine, "estimate_demand", lambda *_args: mixed_demand)
+    result = run_pipeline(pings, train_model=False)
+
+    assert result["metadata"]["demand_estimation"] == "mixed"
+    assert "pickup/dropoff labels" in result["metadata"]["demand_semantics"]
+    assert "estimated stop activity" in result["metadata"]["demand_semantics"]
+
+
+def test_pipeline_metadata_distinguishes_provenance_and_demand_proxy() -> None:
+    start = datetime.now(timezone.utc)
+    pings = pd.DataFrame([
+        {
+            "anon_id": "anon-test",
+            "trip_id": "trip-test",
+            "vehicle_type": "shared_auto",
+            "timestamp": start + timedelta(seconds=i * 10),
+            "lat": 18.5,
+            "lon": 73.85,
+            "speed_kmh": 0,
+        }
+        for i in range(14)
+    ])
+
+    synthetic = run_pipeline(pings, train_model=False)
+    real_gps = run_pipeline(pings, train_model=False, provenance="real")
+
+    assert synthetic["metadata"]["synthetic_prototype"] is True
+    assert synthetic["metadata"]["input_provenance"] == "synthetic"
+    assert real_gps["metadata"]["synthetic_prototype"] is False
+    assert real_gps["metadata"]["input_provenance"] == "real"
+    assert real_gps["metadata"]["algorithm_type"] == "prototype"
+    assert real_gps["metadata"]["demand_estimation"] == "dwell_proxy"
+    assert "estimated stop activity" in real_gps["metadata"]["demand_semantics"]
 
 
 def test_completed_trip_task_invokes_run_pipeline_with_synthetic_metadata(
@@ -659,10 +826,11 @@ def test_completed_trip_task_invokes_run_pipeline_with_synthetic_metadata(
     captured = {}
 
     def fake_run_pipeline(pings, formal_stops=None, artifact_dir="artifacts",
-                          train_model=True):
+                          train_model=True, provenance="synthetic"):
         captured["columns"] = set(pings.columns)
         captured["train_model"] = train_model
         captured["row_count"] = len(pings)
+        captured["provenance"] = provenance
         return {
             "metadata": {
                 "synthetic_prototype": True,
@@ -691,6 +859,7 @@ def test_completed_trip_task_invokes_run_pipeline_with_synthetic_metadata(
 
     assert captured["train_model"] is False
     assert captured["row_count"] > 0
+    assert captured["provenance"] == "synthetic"
     assert {"anon_id", "trip_id", "vehicle_type", "timestamp",
             "lat", "lon", "speed_kmh"} <= captured["columns"]
     assert summary["processing_status"] == "completed"
@@ -714,6 +883,31 @@ def test_completed_trip_task_skips_empty_trimmed_payload(monkeypatch) -> None:
     assert summary["processing_status"] == "skipped"
     assert summary["ml_ping_count"] == 0
     assert summary["output_collection_counts"] == {}
+
+
+def test_completed_trip_task_skips_short_trip(monkeypatch) -> None:
+    def unexpected_run_pipeline(*args, **kwargs):
+        raise AssertionError("run_pipeline must not run")
+
+    monkeypatch.setattr(tasks, "run_pipeline", unexpected_run_pipeline)
+    start = datetime.now(timezone.utc)
+    summary = tasks._execute_ml_pipeline(
+        str(uuid4()),
+        "anon-test",
+        "shared_auto",
+        [
+            {
+                "timestamp": start + timedelta(seconds=i * 10),
+                "lat": 18.5 + i * 0.0001,
+                "lon": 73.85,
+                "speed_kmh": 20,
+            }
+            for i in range(3)
+        ],
+    )
+
+    assert summary["processing_status"] == "skipped"
+    assert summary["reason"] == "insufficient_ping_data_after_privacy_trimming"
 
 
 def test_completed_trip_task_reports_pipeline_failure(monkeypatch, caplog) -> None:
