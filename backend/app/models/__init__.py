@@ -6,5 +6,14 @@ from app.models.ping import Ping
 from app.models.report import Report
 from app.models.trip import Trip
 from app.models.consent import ConsentRecord
+from app.models.ml_trip_output import MLTripOutput
 
-__all__ = ["Base", "ConsentRecord", "Device", "Ping", "Report", "Trip"]
+__all__ = [
+    "Base",
+    "ConsentRecord",
+    "Device",
+    "MLTripOutput",
+    "Ping",
+    "Report",
+    "Trip",
+]

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import replace
 from uuid import UUID
 
 from celery import Celery
@@ -54,6 +55,26 @@ def run_pipeline(*args, **kwargs):
     return execute_pipeline(*args, **kwargs)
 
 
+def run_per_trip_pipeline(
+    raw,
+    vehicle_type: str,
+    provenance: str,
+) -> dict:
+    from app.ml.adapter import serialize_per_trip_output
+    from app.ml.per_trip.config import get_settings
+    from app.ml.per_trip.trip import process_trip_frame
+
+    cfg = replace(get_settings(), trim_m=settings.trip_trim_distance_m)
+    result = process_trip_frame(raw, vehicle_type, cfg)
+    if result is None:
+        return {"status": "skipped", "provenance": provenance}
+    return {
+        "status": "ok",
+        "provenance": provenance,
+        "outputs": serialize_per_trip_output(result),
+    }
+
+
 def _execute_ml_pipeline(
     trip_id: str,
     anon_id: str,
@@ -63,13 +84,29 @@ def _execute_ml_pipeline(
 ) -> dict:
     import pandas as pd
 
-    from app.ml.adapter import build_ml_payload, trim_trip_edges
+    from app.ml.adapter import build_ml_payload, build_per_trip_payload, trim_trip_edges
 
     trimmed = trim_trip_edges(rows, settings.trip_trim_distance_m)
     payload = build_ml_payload(anon_id, trip_id, vehicle_type, trimmed)
+    per_trip_payload = build_per_trip_payload(trip_id, rows)
+
+    per_trip_result = None
+    if per_trip_payload:
+        try:
+            per_trip_result = run_per_trip_pipeline(
+                pd.DataFrame(per_trip_payload),
+                vehicle_type,
+                provenance,
+            )
+        except Exception as exc:
+            logger.exception(
+                "Per-trip ML pipeline failed for completed trip %s",
+                trip_id,
+            )
+            raise MLProcessingError(trip_id, exc) from exc
 
     if not payload:
-        return {
+        summary = {
             "trip_id": trip_id,
             "processing_status": "skipped",
             "reason": "insufficient_ping_data_after_privacy_trimming",
@@ -77,6 +114,12 @@ def _execute_ml_pipeline(
             "ml_ping_count": 0,
             "output_collection_counts": {},
         }
+        if per_trip_result is not None:
+            summary["per_trip_processing_status"] = per_trip_result["status"]
+            summary["per_trip_provenance"] = per_trip_result["provenance"]
+            if per_trip_result["status"] == "ok":
+                summary["per_trip_output"] = per_trip_result["outputs"]
+        return summary
 
     try:
         result = run_pipeline(
@@ -94,13 +137,19 @@ def _execute_ml_pipeline(
         for name in ML_OUTPUT_COLLECTIONS
         if name in result
     }
-    return {
+    summary = {
         "trip_id": trip_id,
         "processing_status": "completed",
         "metadata": result.get("metadata", {}),
         "ml_ping_count": len(payload),
         "output_collection_counts": counts,
     }
+    if per_trip_result is not None:
+        summary["per_trip_processing_status"] = per_trip_result["status"]
+        summary["per_trip_provenance"] = per_trip_result["provenance"]
+        if per_trip_result["status"] == "ok":
+            summary["per_trip_output"] = per_trip_result["outputs"]
+    return summary
 
 
 async def _process_completed_trip(trip_id: str) -> dict:
@@ -162,9 +211,49 @@ async def _process_completed_trip(trip_id: str) -> dict:
         rows,
         provenance=trip.provenance,
     )
+    if "per_trip_output" in result:
+        try:
+            await _persist_ml_trip_output(
+                str(trip.trip_id),
+                result["per_trip_output"],
+            )
+        except Exception as exc:
+            logger.exception(
+                "Failed to persist updated ML output for completed trip %s",
+                trip.trip_id,
+            )
+            raise MLProcessingError(str(trip.trip_id), exc) from exc
     if result["processing_status"] in {"completed", "skipped"}:
         await _mark_trip_processing_completed(str(trip.trip_id))
     return result
+
+
+async def _persist_ml_trip_output(trip_id: str, output: dict) -> None:
+    from app.models.ml_trip_output import MLTripOutput
+
+    trip_uuid = UUID(trip_id)
+    async with SessionFactory() as session:
+        existing = (
+            await session.execute(
+                select(MLTripOutput).where(MLTripOutput.trip_id == trip_uuid)
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            session.add(
+                MLTripOutput(
+                    trip_id=trip_uuid,
+                    path=output["path"],
+                    stop_events=output["events"],
+                    harsh_events=output["harsh"],
+                    spatiotemporal_cells=output["cells"],
+                )
+            )
+        else:
+            existing.path = output["path"]
+            existing.stop_events = output["events"]
+            existing.harsh_events = output["harsh"]
+            existing.spatiotemporal_cells = output["cells"]
+        await session.commit()
 
 
 async def _mark_trip_processing_completed(trip_id: str) -> None:

@@ -41,6 +41,11 @@ class Trip(Base):
         back_populates="trip", cascade="all, delete-orphan"
     )
     reports: Mapped[list["Report"]] = relationship(back_populates="trip")
+    ml_output: Mapped["MLTripOutput | None"] = relationship(
+        back_populates="trip",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
     __table_args__ = (
         CheckConstraint(

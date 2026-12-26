@@ -13,6 +13,7 @@ def test_application_metadata_contains_foundation_tables() -> None:
         "pings",
         "reports",
         "consent_records",
+        "ml_trip_outputs",
     }
 
 
@@ -68,4 +69,4 @@ def test_alembic_initial_revision_is_discoverable() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     heads = script.get_heads()
 
-    assert heads == ["a4e8c9d2f1b7"]
+    assert heads == ["c5f8b3a2d9e1"]

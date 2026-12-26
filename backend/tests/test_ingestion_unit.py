@@ -10,16 +10,18 @@ from uuid import uuid4
 
 import pytest
 import pandas as pd
+from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request
 
 import app.api.v1.trips as trips
+import app.api.v1.ml as ml_api
 import app.ml.engine as engine
 from app.api.v1.trips import ingest_pings
 from app.api.v1.schemas import EndTripRequest, IngestPingsRequest, StartTripRequest
 from app.ml.engine import congestion_analysis, estimate_demand, run_pipeline
-from app.ml.adapter import build_ml_payload, trim_trip_edges
+from app.ml.adapter import build_ml_payload, build_per_trip_payload, trim_trip_edges
 import app.core.tasks as tasks
 
 
@@ -688,6 +690,112 @@ def test_ml_payload_preserves_valid_optional_values() -> None:
     assert payload[0]["event_type"] == "pickup"
 
 
+def test_per_trip_payload_converts_units_and_preserves_uuid() -> None:
+    timestamp = datetime.now(timezone.utc)
+    trip_id = uuid4()
+    payload = build_per_trip_payload(
+        str(trip_id),
+        [{
+            "timestamp": timestamp,
+            "lat": 18.5,
+            "lon": 73.85,
+            "speed_kmh": 36,
+            "accuracy_m": 8,
+            "passenger_load": "full",
+        }],
+    )
+
+    assert payload == [{
+        "trip_id": str(trip_id),
+        "ts": timestamp.isoformat(),
+        "lat": 18.5,
+        "lon": 73.85,
+        "speed": 10,
+        "accuracy": 8,
+        "occupancy": 2,
+    }]
+
+
+def test_per_trip_payload_handles_timezone_and_nullable_fields() -> None:
+    timestamp = datetime(
+        2026,
+        12,
+        14,
+        15,
+        30,
+        tzinfo=timezone(timedelta(hours=5, minutes=30)),
+    )
+    payload = build_per_trip_payload(
+        str(uuid4()),
+        [{
+            "timestamp": timestamp,
+            "lat": 18.5,
+            "lon": 73.85,
+            "speed_kmh": 36,
+            "accuracy_m": None,
+            "passenger_load": None,
+        }],
+    )
+
+    assert payload[0]["ts"].endswith("+00:00")
+    assert "accuracy" not in payload[0]
+    assert "occupancy" not in payload[0]
+
+
+def test_per_trip_pipeline_processes_sufficient_trajectory() -> None:
+    start = datetime.now(timezone.utc)
+    pings = build_per_trip_payload(
+        str(uuid4()),
+        [
+            {
+                "timestamp": start + timedelta(seconds=i * 5),
+                "lat": 18.5 + i * 0.0002,
+                "lon": 73.85,
+                "speed_kmh": 36,
+                "accuracy_m": 8,
+                "passenger_load": "half",
+            }
+            for i in range(80)
+        ],
+    )
+
+    result = tasks.run_per_trip_pipeline(
+        pd.DataFrame(pings),
+        "shared_auto",
+        "real",
+    )
+
+    assert result["status"] == "ok"
+    assert result["provenance"] == "real"
+    assert len(result["outputs"]["path"]) == 1
+    assert result["outputs"]["path"][0]["n_pings"] >= 10
+
+
+def test_per_trip_pipeline_skips_insufficient_trajectory() -> None:
+    start = datetime.now(timezone.utc)
+    pings = build_per_trip_payload(
+        str(uuid4()),
+        [
+            {
+                "timestamp": start + timedelta(seconds=i * 5),
+                "lat": 18.5 + i * 0.0002,
+                "lon": 73.85,
+                "speed_kmh": 36,
+                "accuracy_m": 8,
+            }
+            for i in range(3)
+        ],
+    )
+
+    result = tasks.run_per_trip_pipeline(
+        pd.DataFrame(pings),
+        "shared_auto",
+        "synthetic",
+    )
+
+    assert result == {"status": "skipped", "provenance": "synthetic"}
+
+
 def test_payload_without_road_segment_uses_engine_fallback() -> None:
     payload = build_ml_payload(
         "anon-test",
@@ -849,7 +957,14 @@ def test_completed_trip_task_invokes_run_pipeline_with_synthetic_metadata(
             "forecast_training": {"status": "not_requested"},
         }
 
+    def fake_per_trip_pipeline(pings, vehicle_type, provenance):
+        captured["per_trip_row_count"] = len(pings)
+        captured["per_trip_speed"] = pings.iloc[0]["speed"]
+        captured["per_trip_provenance"] = provenance
+        return {"status": "skipped", "provenance": provenance}
+
     monkeypatch.setattr(tasks, "run_pipeline", fake_run_pipeline)
+    monkeypatch.setattr(tasks, "run_per_trip_pipeline", fake_per_trip_pipeline)
     summary = tasks._execute_ml_pipeline(
         str(uuid4()),
         "anon-test",
@@ -859,13 +974,18 @@ def test_completed_trip_task_invokes_run_pipeline_with_synthetic_metadata(
 
     assert captured["train_model"] is False
     assert captured["row_count"] > 0
+    assert captured["row_count"] == 2
     assert captured["provenance"] == "synthetic"
+    assert captured["per_trip_row_count"] == len(rows)
+    assert captured["per_trip_speed"] == 20 / 3.6
+    assert captured["per_trip_provenance"] == "synthetic"
     assert {"anon_id", "trip_id", "vehicle_type", "timestamp",
             "lat", "lon", "speed_kmh"} <= captured["columns"]
     assert summary["processing_status"] == "completed"
     assert summary["metadata"]["synthetic_prototype"] is True
     assert summary["output_collection_counts"]["clean_pings"] == 6
     assert summary["output_collection_counts"]["routes"] == 0
+    assert summary["per_trip_processing_status"] == "skipped"
 
 
 def test_completed_trip_task_skips_empty_trimmed_payload(monkeypatch) -> None:
@@ -883,6 +1003,43 @@ def test_completed_trip_task_skips_empty_trimmed_payload(monkeypatch) -> None:
     assert summary["processing_status"] == "skipped"
     assert summary["ml_ping_count"] == 0
     assert summary["output_collection_counts"] == {}
+
+
+def test_existing_pipeline_skip_does_not_suppress_per_trip_output(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.ml.adapter.trim_trip_edges",
+        lambda *_args: [],
+    )
+
+    def fake_per_trip_pipeline(pings, vehicle_type, provenance):
+        assert len(pings) == 1
+        return {
+            "status": "ok",
+            "provenance": provenance,
+            "outputs": {
+                "path": [{"n_pings": 10}],
+                "events": [],
+                "harsh": [],
+                "cells": [{"segment_id": "892..."}],
+            },
+        }
+
+    monkeypatch.setattr(tasks, "run_per_trip_pipeline", fake_per_trip_pipeline)
+    summary = tasks._execute_ml_pipeline(
+        str(uuid4()),
+        "anon-test",
+        "shared_auto",
+        [{
+            "timestamp": datetime.now(timezone.utc),
+            "lat": 18.5,
+            "lon": 73.85,
+            "speed_kmh": 20,
+        }],
+    )
+
+    assert summary["processing_status"] == "skipped"
+    assert summary["per_trip_processing_status"] == "ok"
+    assert summary["per_trip_output"]["cells"][0]["segment_id"] == "892..."
 
 
 def test_completed_trip_task_skips_short_trip(monkeypatch) -> None:
@@ -944,6 +1101,153 @@ def test_completed_trip_task_reports_pipeline_failure(monkeypatch, caplog) -> No
     assert exc_info.value.trip_id == trip_id
     assert exc_info.value.original_type == "RuntimeError"
     assert trip_id in caplog.text
+
+
+def test_ml_trip_output_api_returns_persisted_output() -> None:
+    trip_id = uuid4()
+    processed_at = datetime.now(timezone.utc)
+
+    class FakeResult:
+        def one_or_none(self) -> tuple:
+            return (
+                SimpleNamespace(
+                    trip_id=trip_id,
+                    processed_at=processed_at,
+                    path=[{"n_pings": 10}],
+                    stop_events=[],
+                    harsh_events=[],
+                    spatiotemporal_cells=[],
+                ),
+                "real",
+            )
+
+    class FakeSession:
+        async def execute(self, _statement):
+            return FakeResult()
+
+    result = asyncio.run(
+        ml_api.get_ml_trip_output(trip_id, FakeSession())
+    )
+
+    assert result == {
+        "trip_id": str(trip_id),
+        "provenance": "real",
+        "processed_at": processed_at.isoformat(),
+        "path": [{"n_pings": 10}],
+        "stop_events": [],
+        "harsh_events": [],
+        "spatiotemporal_cells": [],
+    }
+
+
+def test_ml_trip_output_api_returns_404_when_missing() -> None:
+    class FakeResult:
+        def one_or_none(self):
+            return None
+
+    class FakeSession:
+        async def execute(self, _statement):
+            return FakeResult()
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(
+            ml_api.get_ml_trip_output(uuid4(), FakeSession())
+        )
+
+    assert exc_info.value.status_code == 404
+
+
+def test_persist_ml_trip_output_adds_uuid_keyed_record(monkeypatch) -> None:
+    trip_id = uuid4()
+    added = []
+
+    class FakeScalarResult:
+        def scalar_one_or_none(self):
+            return None
+
+    class FakeSession:
+        async def execute(self, _statement):
+            return FakeScalarResult()
+
+        def add(self, value) -> None:
+            added.append(value)
+
+        async def commit(self) -> None:
+            return None
+
+    session = FakeSession()
+
+    class FakeSessionContext:
+        async def __aenter__(self) -> FakeSession:
+            return session
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(tasks, "SessionFactory", lambda: FakeSessionContext())
+    asyncio.run(
+        tasks._persist_ml_trip_output(
+            str(trip_id),
+            {
+                "path": [{"n_pings": 10}],
+                "events": [],
+                "harsh": [],
+                "cells": [],
+            },
+        )
+    )
+
+    assert len(added) == 1
+    assert added[0].trip_id == trip_id
+    assert added[0].path == [{"n_pings": 10}]
+
+
+def test_persist_ml_trip_output_updates_existing_record(monkeypatch) -> None:
+    trip_id = uuid4()
+    existing = SimpleNamespace(
+        path=[{"n_pings": 1}],
+        stop_events=[],
+        harsh_events=[],
+        spatiotemporal_cells=[],
+    )
+
+    class FakeScalarResult:
+        def scalar_one_or_none(self):
+            return existing
+
+    class FakeSession:
+        async def execute(self, _statement):
+            return FakeScalarResult()
+
+        async def commit(self) -> None:
+            return None
+
+    session = FakeSession()
+
+    class FakeSessionContext:
+        async def __aenter__(self) -> FakeSession:
+            return session
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(tasks, "SessionFactory", lambda: FakeSessionContext())
+    asyncio.run(
+        tasks._persist_ml_trip_output(
+            str(trip_id),
+            {
+                "path": [{"n_pings": 10}],
+                "events": [{"kind": "stop"}],
+                "harsh": [{"kind": "harsh_brake"}],
+                "cells": [{"segment_id": "892..."}],
+            },
+        )
+    )
+
+    assert existing.path == [{"n_pings": 10}]
+    assert existing.stop_events == [{"kind": "stop"}]
+    assert existing.harsh_events == [{"kind": "harsh_brake"}]
+    assert existing.spatiotemporal_cells == [{"segment_id": "892..."}]
 
 
 def test_completed_trip_celery_retry_configuration() -> None:

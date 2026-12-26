@@ -1,6 +1,7 @@
 """Prepare completed-trip data for the external ML package."""
 
 import math
+import json
 from datetime import timezone
 from typing import Iterable
 
@@ -98,3 +99,41 @@ def build_ml_payload(
                 row[field] = value
         payload.append(row)
     return payload
+
+
+def build_per_trip_payload(
+    trip_id: str,
+    pings: Iterable[dict],
+) -> list[dict]:
+    """Map stored rows to the per-trip ML contract."""
+    occupancy = {"empty": 0, "half": 1, "full": 2}
+    payload = []
+    for ping in pings:
+        timestamp = ping["timestamp"]
+        if timestamp.tzinfo is not None:
+            timestamp = timestamp.astimezone(timezone.utc)
+        row = {
+            "trip_id": str(trip_id),
+            "ts": timestamp.isoformat(),
+            "lat": ping["lat"],
+            "lon": ping["lon"],
+            "speed": ping["speed_kmh"] / 3.6,
+        }
+        if ping.get("accuracy_m") is not None:
+            row["accuracy"] = ping["accuracy_m"]
+        passenger_load = ping.get("passenger_load")
+        if passenger_load in occupancy:
+            row["occupancy"] = occupancy[passenger_load]
+        payload.append(row)
+    return payload
+
+
+def serialize_per_trip_output(result: dict) -> dict:
+    """Convert per-trip ML DataFrames to JSON-serializable records."""
+    serialized = {}
+    for name in ("path", "events", "harsh", "cells"):
+        frame = result[name]
+        serialized[name] = json.loads(
+            frame.to_json(orient="records", date_format="iso")
+        )
+    return serialized
