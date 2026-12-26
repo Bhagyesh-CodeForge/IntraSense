@@ -1103,7 +1103,7 @@ def test_completed_trip_task_reports_pipeline_failure(monkeypatch, caplog) -> No
     assert trip_id in caplog.text
 
 
-def test_ml_trip_output_api_returns_persisted_output() -> None:
+def test_authenticated_owner_can_retrieve_ml_trip_output() -> None:
     trip_id = uuid4()
     processed_at = datetime.now(timezone.utc)
 
@@ -1126,7 +1126,11 @@ def test_ml_trip_output_api_returns_persisted_output() -> None:
             return FakeResult()
 
     result = asyncio.run(
-        ml_api.get_ml_trip_output(trip_id, FakeSession())
+        ml_api.get_ml_trip_output(
+            trip_id,
+            SimpleNamespace(anon_id="anon-owner"),
+            FakeSession(),
+        )
     )
 
     assert result == {
@@ -1140,7 +1144,7 @@ def test_ml_trip_output_api_returns_persisted_output() -> None:
     }
 
 
-def test_ml_trip_output_api_returns_404_when_missing() -> None:
+def test_missing_ml_trip_output_returns_404() -> None:
     class FakeResult:
         def one_or_none(self):
             return None
@@ -1151,7 +1155,34 @@ def test_ml_trip_output_api_returns_404_when_missing() -> None:
 
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(
-            ml_api.get_ml_trip_output(uuid4(), FakeSession())
+            ml_api.get_ml_trip_output(
+                uuid4(),
+                SimpleNamespace(anon_id="anon-owner"),
+                FakeSession(),
+            )
+        )
+
+    assert exc_info.value.status_code == 404
+
+
+def test_other_device_cannot_retrieve_ml_trip_output() -> None:
+    class FakeResult:
+        def one_or_none(self):
+            return None
+
+    class FakeSession:
+        async def execute(self, statement):
+            params = statement.compile().params
+            assert params["anon_id_1"] == "anon-other"
+            return FakeResult()
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(
+            ml_api.get_ml_trip_output(
+                uuid4(),
+                SimpleNamespace(anon_id="anon-other"),
+                FakeSession(),
+            )
         )
 
     assert exc_info.value.status_code == 404
