@@ -198,3 +198,48 @@ def test_past_start_requires_demo_key_and_marks_synthetic(monkeypatch) -> None:
         assert started.status_code == 200
         assert started.json()["provenance"] == "synthetic"
         assert datetime.fromisoformat(started.json()["started_at"]) == past
+
+
+@pytest.mark.integration
+def test_future_ping_allows_five_minute_clock_skew() -> None:
+    with TestClient(app) as client:
+        start = client.post(
+            "/api/v1/trips/start",
+            json={"vehicle_type": "shared_auto", "consent": True},
+        )
+        assert start.status_code == 200
+        started = start.json()
+        headers = {"Authorization": f"Bearer {started['access_token']}"}
+        now = datetime.now(timezone.utc)
+
+        within_skew = client.post(
+            "/api/v1/ingest/pings",
+            headers=headers,
+            json={
+                "trip_id": started["trip_id"],
+                "pings": [{
+                    "ping_id": str(uuid4()),
+                    "timestamp": (now + timedelta(minutes=4)).isoformat(),
+                    "lat": 18.5204,
+                    "lon": 73.8567,
+                    "speed_kmh": 20,
+                }],
+            },
+        )
+        assert within_skew.status_code == 200
+
+        beyond_skew = client.post(
+            "/api/v1/ingest/pings",
+            headers=headers,
+            json={
+                "trip_id": started["trip_id"],
+                "pings": [{
+                    "ping_id": str(uuid4()),
+                    "timestamp": (now + timedelta(minutes=6)).isoformat(),
+                    "lat": 18.5204,
+                    "lon": 73.8567,
+                    "speed_kmh": 20,
+                }],
+            },
+        )
+        assert beyond_skew.status_code == 422

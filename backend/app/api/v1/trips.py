@@ -213,6 +213,11 @@ async def ingest_pings(
         if ping.timestamp.tzinfo is None:
             raise HTTPException(status_code=422, detail="Ping timestamps must be timezone-aware")
         timestamp = ping.timestamp.astimezone(timezone.utc)
+        if timestamp > datetime.now(timezone.utc) + timedelta(minutes=5):
+            raise HTTPException(
+                status_code=422,
+                detail="Ping timestamp is more than 5 minutes in the future",
+            )
         if timestamp < trip.started_at:
             raise HTTPException(
                 status_code=422,
