@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Activity,
   BarChart3,
@@ -453,6 +453,33 @@ function App() {
     Screen
   >("overview");
   const [search, setSearch] = useState("");
+  const [completedTripCount, setCompletedTripCount] = useState<number | null>(null);
+  useEffect(() => {
+    const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "");
+    const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim();
+    if (!api || !demoKey) return;
+    void fetch(`${api}/api/v1/overview`, {
+      headers: { "X-InTraSense-Demo-Key": demoKey },
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Overview request failed (${response.status})`);
+        const data = await response.json() as { total_completed_trips?: number };
+        if (typeof data.total_completed_trips !== "number") throw new Error("Invalid overview response");
+        setCompletedTripCount(data.total_completed_trips);
+      })
+      .catch(() => setCompletedTripCount(null));
+  }, []);
+  const overviewKpis = kpis.map((item, index) =>
+    index === 3
+      ? {
+          ...item,
+          label: "Completed Trips",
+          value: completedTripCount === null ? "—" : String(completedTripCount),
+          change: completedTripCount === null ? "pending" : "live",
+          detail: "Persisted completed trips from backend",
+        }
+      : item,
+  );
   if (window.location.pathname === "/") {
     return <LandingPage />;
   }
@@ -481,7 +508,7 @@ function App() {
             aria-label="Demonstration mobility indicators"
             className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
           >
-            {kpis.map((item) => (
+            {overviewKpis.map((item) => (
               <KpiCard key={item.label} item={item} />
             ))}
           </section>

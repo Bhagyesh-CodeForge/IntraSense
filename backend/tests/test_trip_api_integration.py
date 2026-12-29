@@ -243,3 +243,32 @@ def test_future_ping_allows_five_minute_clock_skew() -> None:
             },
         )
         assert beyond_skew.status_code == 422
+
+
+@pytest.mark.integration
+def test_overview_completed_trip_count(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "demo_api_key", "test-demo-key")
+    with TestClient(app) as client:
+        start = client.post(
+            "/api/v1/trips/start",
+            json={"vehicle_type": "shared_auto", "consent": True},
+        )
+        assert start.status_code == 200
+        started = start.json()
+        now = datetime.now(timezone.utc)
+        ended = client.post(
+            "/api/v1/trips/end",
+            headers={"Authorization": f"Bearer {started['access_token']}"},
+            json={
+                "trip_id": started["trip_id"],
+                "ended_at": (now + timedelta(minutes=1)).isoformat(),
+            },
+        )
+        assert ended.status_code == 200
+        overview = client.get(
+            "/api/v1/overview",
+            headers={"X-InTraSense-Demo-Key": "test-demo-key"},
+        )
+        assert overview.status_code == 200
+        assert overview.json()["total_completed_trips"] >= 1
+        assert overview.json()["completed_today"] >= 1
