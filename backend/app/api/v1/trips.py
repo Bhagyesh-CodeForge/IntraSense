@@ -29,6 +29,15 @@ from app.models.trip import Trip
 router = APIRouter(tags=["trips"])
 
 
+def _demo_key_is_valid(http_request: Request) -> bool:
+    provided = http_request.headers.get("x-intrasense-demo-key")
+    return bool(
+        settings.demo_api_key
+        and provided
+        and secrets.compare_digest(provided, settings.demo_api_key)
+    )
+
+
 async def _enqueue_completed_trip(
     trip: Trip,
     session: AsyncSession,
@@ -119,6 +128,13 @@ async def start_trip(
 ) -> dict:
     check_rate_limit(http_request, "lifecycle")
     now = datetime.now(timezone.utc)
+    started_at = request.started_at or now
+    synthetic = request.started_at is not None
+    if synthetic:
+        if not _demo_key_is_valid(http_request):
+            raise HTTPException(status_code=401, detail="Demo key required for past trip start")
+        if started_at >= now:
+            raise HTTPException(status_code=422, detail="Demo trip start must be in the past")
 
     anon_id = f"anon-{secrets.token_urlsafe(18)}"
     access_token = secrets.token_urlsafe(32)
@@ -146,10 +162,10 @@ async def start_trip(
     trip = Trip(
         trip_id=uuid4(),
         anon_id=anon_id,
-        started_at=now,
+        started_at=started_at,
         ended_at=None,
         status="active",
-        provenance="real",
+        provenance="synthetic" if synthetic else "real",
     )
     session.add(trip)
     await session.commit()
@@ -161,6 +177,7 @@ async def start_trip(
         "token_type": "bearer",
         "status": trip.status,
         "started_at": trip.started_at.isoformat(),
+        "provenance": trip.provenance,
     }
 
 

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.core.config import settings
 from app.db.session import engine
 from app.main import app
 
@@ -156,3 +157,44 @@ def test_missing_invalid_and_expired_tokens_are_rejected() -> None:
             },
         )
         assert expired.status_code == 401
+
+
+@pytest.mark.integration
+def test_past_start_requires_demo_key_and_marks_synthetic(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "demo_api_key", "test-demo-key")
+    past = datetime.now(timezone.utc) - timedelta(hours=1)
+
+    with TestClient(app) as client:
+        missing_key = client.post(
+            "/api/v1/trips/start",
+            json={
+                "vehicle_type": "shared_auto",
+                "consent": True,
+                "started_at": past.isoformat(),
+            },
+        )
+        assert missing_key.status_code == 401
+
+        future = client.post(
+            "/api/v1/trips/start",
+            headers={"X-InTraSense-Demo-Key": "test-demo-key"},
+            json={
+                "vehicle_type": "shared_auto",
+                "consent": True,
+                "started_at": (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(),
+            },
+        )
+        assert future.status_code == 422
+
+        started = client.post(
+            "/api/v1/trips/start",
+            headers={"X-InTraSense-Demo-Key": "test-demo-key"},
+            json={
+                "vehicle_type": "shared_auto",
+                "consent": True,
+                "started_at": past.isoformat(),
+            },
+        )
+        assert started.status_code == 200
+        assert started.json()["provenance"] == "synthetic"
+        assert datetime.fromisoformat(started.json()["started_at"]) == past

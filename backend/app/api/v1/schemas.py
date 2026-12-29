@@ -18,6 +18,7 @@ def utc_datetime(value: datetime) -> datetime:
 class StartTripRequest(BaseModel):
     vehicle_type: str
     consent: bool
+    started_at: datetime | None = None
 
     @field_validator("vehicle_type")
     @classmethod
@@ -32,6 +33,11 @@ class StartTripRequest(BaseModel):
         if not value:
             raise ValueError("Consent must be explicitly accepted")
         return value
+
+    @field_validator("started_at")
+    @classmethod
+    def validate_started_at(cls, value: datetime | None) -> datetime | None:
+        return utc_datetime(value) if value is not None else None
 
 
 class PingRequest(BaseModel):

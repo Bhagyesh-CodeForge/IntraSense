@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     ingestion_max_batch_size: int = 500
     trip_trim_distance_m: float = 200.0
     consent_version: str = "1"
+    demo_api_key: str | None = None
     celery_broker_url: str = "memory://"
     celery_result_backend: str = "cache+memory://"
 
