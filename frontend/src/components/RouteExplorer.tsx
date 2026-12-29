@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Search } from 'lucide-react'
-import { AttributionControl, LngLatBounds, Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl'
+import { AttributionControl, LngLatBounds, Map as MapLibreMap, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './RouteExplorer.css'
 import { candidateGeoJson, candidateRoutes, type CandidateRoute } from '../data/routeExplorerSamples'
 import { MobilityAreaFilter, MobilityVehicleFilter, type MobilityAreaOption, type MobilityVehicleOption } from './MobilityFilters'
 import MobilityMapControls from './MobilityMapControls'
-import { vehicleFilterOptions, vehicleTypeLabel } from '../data/vehicleTypes'
+import { isVehicleTypeId, vehicleFilterOptions, vehicleTypeLabel } from '../data/vehicleTypes'
 
 setWorkerUrl(workerUrl)
 const sourceId = 'route-explorer-candidates'
@@ -22,6 +22,19 @@ const areaOptions: MobilityAreaOption[] = [
 ]
 const vehicleOptions: MobilityVehicleOption[] = vehicleFilterOptions
 
+function routeLengthKm(coordinates: [number, number][]): number {
+  let total = 0
+  for (let index = 1; index < coordinates.length; index += 1) {
+    const [lon1, lat1] = coordinates[index - 1]
+    const [lon2, lat2] = coordinates[index]
+    const dLat = (lat2 - lat1) * Math.PI / 180
+    const dLon = (lon2 - lon1) * Math.PI / 180
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2
+    total += 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  }
+  return total
+}
+
 export default function RouteExplorer() {
   const [selectedId, setSelectedId] = useState('PC-01')
   const [area, setArea] = useState('all')
@@ -30,16 +43,65 @@ export default function RouteExplorer() {
   const [overlay, setOverlay] = useState(false)
   const overlayRef = useRef(overlay)
   const [query, setQuery] = useState('')
+  const [apiRoutes, setApiRoutes] = useState<CandidateRoute[]>([])
   const mapNode = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const [corridorsVisible, setCorridorsVisible] = useState(true)
   const corridorsVisibleRef = useRef(corridorsVisible)
-  const visibleRoutes = useMemo(() => candidateRoutes.filter(route =>
+  const sourceRoutes = useMemo(
+    () => apiRoutes.length ? apiRoutes : candidateRoutes,
+    [apiRoutes],
+  )
+  const routesRef = useRef(sourceRoutes)
+  const selectedIdRef = useRef(selectedId)
+  const visibleRoutes = useMemo(() => sourceRoutes.filter(route =>
     (area === 'all' || route.area === area) &&
     route.vehicles.some(type => vehicleTypes.includes(type)) &&
     `${route.id} ${route.name}`.toLowerCase().includes(query.trim().toLowerCase())
-  ), [area, vehicleTypes, query])
+  ), [area, vehicleTypes, query, sourceRoutes])
   const selected = visibleRoutes.find(route => route.id === selectedId) ?? visibleRoutes[0]
+
+  useEffect(() => {
+    const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "")
+    const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim()
+    if (!api || !demoKey) return
+    void fetch(`${api}/api/v1/network/aggregate`, {
+      headers: { "X-InTraSense-Demo-Key": demoKey },
+    })
+      .then(async response => {
+        if (!response.ok) throw new Error(`Network request failed (${response.status})`)
+        const data = await response.json() as {
+          routes?: Array<{
+            route_id?: string
+            trip_count?: number
+            vehicle_types?: string[]
+            centerline?: number[][]
+          }>
+        }
+        const routes = (data.routes ?? []).map((route, index): CandidateRoute => {
+          const coordinates = (route.centerline ?? []).map(point => [point[1], point[0]] as [number, number])
+          const vehicles = (route.vehicle_types ?? []).filter(isVehicleTypeId)
+          return {
+            id: route.route_id ?? `R${index + 1}`,
+            name: `Discovered Route ${route.route_id ?? `R${index + 1}`}`,
+            area: 'all',
+            trips: route.trip_count ?? 0,
+            stopCount: 0,
+            vehicles,
+            lengthKm: routeLengthKm(coordinates),
+            color: ['#0f8b7d','#5550d9','#d17a20','#2979a5'][index % 4],
+            coordinates,
+            stops: [],
+          }
+        })
+        setApiRoutes(routes)
+        if (routes[0]) setSelectedId(routes[0].id)
+      })
+      .catch(() => setApiRoutes([]))
+  }, [])
+
+  useEffect(() => { routesRef.current = sourceRoutes }, [sourceRoutes])
+  useEffect(() => { selectedIdRef.current = selectedId }, [selectedId])
 
   useEffect(() => {
     if (!mapNode.current) return
@@ -47,11 +109,11 @@ export default function RouteExplorer() {
     mapRef.current = map
     map.addControl(new AttributionControl({ compact: true }), 'bottom-right')
     const onLoad = () => {
-      map.addSource(sourceId, { type: 'geojson', data: candidateGeoJson(candidateRoutes) })
-      map.addSource(stopSourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: candidateRoutes.flatMap(route => route.stops.map((stop, index) => ({ type: 'Feature' as const, properties: { routeId: route.id, stopName: stop.name, sequence: index + 1 }, geometry: { type: 'Point' as const, coordinates: stop.coordinates } }))) } })
+      map.addSource(sourceId, { type: 'geojson', data: candidateGeoJson(routesRef.current) })
+      map.addSource(stopSourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: routesRef.current.flatMap(route => route.stops.map((stop, index) => ({ type: 'Feature' as const, properties: { routeId: route.id, stopName: stop.name, sequence: index + 1 }, geometry: { type: 'Point' as const, coordinates: stop.coordinates } }))) } })
       map.addLayer({ id: 'route-explorer-lines-muted', type: 'line', source: sourceId, layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'line-color': ['get','color'], 'line-width': 3, 'line-opacity': 0.46 } })
-      map.addLayer({ id: 'route-explorer-lines-selected', type: 'line', source: sourceId, filter: ['==',['get','routeId'],'PC-01'], layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'line-color': '#0f8b7d', 'line-width': 6, 'line-opacity': 0.95 } })
-      map.addLayer({ id: 'route-explorer-stops', type: 'circle', source: stopSourceId, filter: ['==',['get','routeId'],'PC-01'], layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0f8b7d', 'circle-stroke-width': 2 } })
+      map.addLayer({ id: 'route-explorer-lines-selected', type: 'line', source: sourceId, filter: ['==',['get','routeId'],selectedIdRef.current], layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'line-color': '#0f8b7d', 'line-width': 6, 'line-opacity': 0.95 } })
+      map.addLayer({ id: 'route-explorer-stops', type: 'circle', source: stopSourceId, filter: ['==',['get','routeId'],selectedIdRef.current], layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0f8b7d', 'circle-stroke-width': 2 } })
       map.addSource(overlayId, { type:'geojson', data: { type:'FeatureCollection', features:[
         {type:'Feature',properties:{label:'Illustrative network overlay'},geometry:{type:'LineString',coordinates:[[73.78,18.48],[73.83,18.52],[73.88,18.54],[73.93,18.51]]}},
         {type:'Feature',properties:{label:'Illustrative network overlay'},geometry:{type:'LineString',coordinates:[[73.82,18.58],[73.85,18.53],[73.86,18.49]]}},
@@ -65,6 +127,22 @@ export default function RouteExplorer() {
     const resize = requestAnimationFrame(() => map.resize())
     return () => { cancelAnimationFrame(resize); observer.disconnect(); map.off('load', onLoad); map.remove(); mapRef.current = null }
   }, [])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const source = map.getSource(sourceId) as GeoJSONSource | undefined
+    source?.setData(candidateGeoJson(sourceRoutes))
+    const stopSource = map.getSource(stopSourceId) as GeoJSONSource | undefined
+    stopSource?.setData({
+      type: 'FeatureCollection',
+      features: sourceRoutes.flatMap(route => route.stops.map((stop, index) => ({
+        type: 'Feature' as const,
+        properties: { routeId: route.id, stopName: stop.name, sequence: index + 1 },
+        geometry: { type: 'Point' as const, coordinates: stop.coordinates },
+      }))),
+    })
+  }, [sourceRoutes])
 
   useEffect(() => {
     const map = mapRef.current
