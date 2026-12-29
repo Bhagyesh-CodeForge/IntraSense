@@ -9,7 +9,7 @@ from celery import Celery
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.db.session import SessionFactory
+from app.db.session import SessionFactory, engine
 from app.models.device import Device
 from app.models.ping import Ping
 from app.models.trip import Trip
@@ -279,4 +279,10 @@ async def _mark_trip_processing_completed(trip_id: str) -> None:
     retry_jitter=True,
 )
 def process_completed_trip(trip_id: str) -> dict:
-    return asyncio.run(_process_completed_trip(trip_id))
+    async def execute() -> dict:
+        try:
+            return await _process_completed_trip(trip_id)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(execute())

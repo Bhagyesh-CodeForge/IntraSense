@@ -1331,3 +1331,26 @@ def test_completed_trip_retry_exhaustion_is_celery_failure(monkeypatch) -> None:
     assert result.failed()
     assert isinstance(result.result, RuntimeError)
     assert trip_id in str(result.result)
+
+
+def test_completed_trip_two_consecutive_tasks_dispose_engine(monkeypatch) -> None:
+    processed: list[str] = []
+    disposed: list[str] = []
+
+    async def fake_process(trip_id: str) -> dict:
+        processed.append(trip_id)
+        return {"trip_id": trip_id, "processing_status": "completed"}
+
+    async def fake_dispose() -> None:
+        disposed.append("disposed")
+
+    monkeypatch.setattr(tasks, "_process_completed_trip", fake_process)
+    monkeypatch.setattr(tasks, "engine", SimpleNamespace(dispose=fake_dispose))
+
+    first = tasks.process_completed_trip.run("trip-1")
+    second = tasks.process_completed_trip.run("trip-2")
+
+    assert first["trip_id"] == "trip-1"
+    assert second["trip_id"] == "trip-2"
+    assert processed == ["trip-1", "trip-2"]
+    assert disposed == ["disposed", "disposed"]
