@@ -2,15 +2,19 @@
 
 import asyncio
 import logging
+import math
 from dataclasses import replace
-from uuid import UUID
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 from celery import Celery
-from sqlalchemy import select
+import numpy as np
+from sqlalchemy import select, text
 
 from app.core.config import settings
 from app.db.session import SessionFactory, engine
 from app.models.device import Device
+from app.models.network_aggregate import NetworkAggregate
 from app.models.ping import Ping
 from app.models.trip import Trip
 
@@ -53,6 +57,315 @@ def run_pipeline(*args, **kwargs):
     from app.ml.engine import run_pipeline as execute_pipeline
 
     return execute_pipeline(*args, **kwargs)
+
+
+def _haversine_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    d_lat = lat2 - lat1
+    d_lon = lon2 - lon1
+    value = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin(d_lon / 2) ** 2
+    )
+    return 6_371_000 * 2 * math.asin(min(1.0, math.sqrt(value)))
+
+
+def _resample_points(
+    points: list[tuple[float, float]],
+    count: int = 20,
+) -> list[tuple[float, float]]:
+    if len(points) == 1:
+        return [points[0]] * count
+    old = [index / (len(points) - 1) for index in range(len(points))]
+    new = [index / (count - 1) for index in range(count)]
+    lat = [point[0] for point in points]
+    lon = [point[1] for point in points]
+    return [
+        (
+            float(np.interp(value, old, lat)),
+            float(np.interp(value, old, lon)),
+        )
+        for value in new
+    ]
+
+
+def _centerline_distance(
+    a: list[list[float]],
+    b: list[list[float]],
+) -> float:
+    if not a or not b:
+        return float("inf")
+    a_points = _resample_points([(point[0], point[1]) for point in a])
+    b_points = _resample_points([(point[0], point[1]) for point in b])
+    return sum(
+        min(_haversine_m(point, candidate) for candidate in b_points)
+        for point in a_points
+    ) / len(a_points)
+
+
+def _derive_centerlines(result: dict) -> dict[int, list[list[float]]]:
+    assignments = result.get("trip_route_assignments", [])
+    clean = result.get("clean_pings", [])
+    cluster_trips: dict[int, list[str]] = {}
+    for assignment in assignments:
+        cluster = assignment.get("route_cluster")
+        trip_id = assignment.get("trip_id")
+        if isinstance(cluster, int) and isinstance(trip_id, str):
+            cluster_trips.setdefault(cluster, []).append(trip_id)
+    trip_points: dict[str, list[tuple[float, float]]] = {}
+    for ping in clean:
+        trip_id = ping.get("trip_id")
+        if isinstance(trip_id, str):
+            trip_points.setdefault(trip_id, []).append((ping["lat"], ping["lon"]))
+    centerlines = {}
+    for cluster, trip_ids in cluster_trips.items():
+        trip_resampled = []
+        for trip_id in trip_ids:
+            points = trip_points.get(trip_id, [])
+            if len(points) >= 2:
+                trip_resampled.append(_resample_points(points))
+        if trip_resampled:
+            centerlines[cluster] = [
+                [
+                    sum(points[index][0] for points in trip_resampled) / len(trip_resampled),
+                    sum(points[index][1] for points in trip_resampled) / len(trip_resampled),
+                ]
+                for index in range(20)
+            ]
+    return centerlines
+
+
+def _stable_route_rows(
+    result: dict,
+    previous_routes: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    routes = result.get("routes", [])
+    assignments = result.get("trip_route_assignments", [])
+    centerlines = _derive_centerlines(result)
+    previous = [
+        route for route in previous_routes
+        if isinstance(route.get("centerline"), list)
+    ]
+    used_ids: set[str] = set()
+    existing_numbers = [
+        int(route_id[1:])
+        for route in previous
+        if isinstance((route_id := route.get("route_id")), str)
+        and route_id.startswith("R")
+        and route_id[1:].isdigit()
+    ]
+    next_number = max(existing_numbers, default=0) + 1
+    cluster_ids: dict[int, str] = {}
+    stable_routes = []
+    for route in routes:
+        cluster = route.get("route_cluster")
+        centerline = centerlines.get(cluster, [])
+        match = None
+        if centerline:
+            match = min(
+                (
+                    route
+                    for route in previous
+                    if route.get("route_id") not in used_ids
+                ),
+                key=lambda route: _centerline_distance(
+                    centerline,
+                    route["centerline"],
+                ),
+                default=None,
+            )
+        if (
+            match is not None
+            and _centerline_distance(centerline, match["centerline"]) <= 500
+        ):
+            route_id = match["route_id"]
+        else:
+            route_id = f"R{next_number}"
+            next_number += 1
+        used_ids.add(route_id)
+        cluster_ids[cluster] = route_id
+        stable_routes.append({
+            **route,
+            "route_id": route_id,
+            "centerline": centerline,
+        })
+    stable_assignments = []
+    for assignment in assignments:
+        cluster = assignment.get("route_cluster")
+        stable_assignments.append({
+            **assignment,
+            "route_id": cluster_ids.get(cluster),
+        })
+    return stable_routes, stable_assignments
+
+
+async def _load_network_payload(
+    session,
+) -> tuple[list[dict], int]:
+    from app.ml.adapter import build_ml_payload, trim_trip_edges
+
+    trips = (
+        await session.execute(
+            select(Trip)
+            .where(Trip.status == "completed")
+            .order_by(Trip.started_at)
+        )
+    ).scalars().all()
+    payload = []
+    for trip in trips:
+        device = (
+            await session.execute(
+                select(Device).where(Device.anon_id == trip.anon_id)
+            )
+        ).scalar_one()
+        pings = (
+            await session.execute(
+                select(Ping)
+                .where(Ping.trip_id == trip.trip_id)
+                .order_by(Ping.timestamp)
+            )
+        ).scalars().all()
+        rows = [
+            {
+                "timestamp": ping.timestamp,
+                "lat": ping.lat,
+                "lon": ping.lon,
+                "speed_kmh": ping.speed_kmh,
+                "heading": ping.heading,
+                "accuracy_m": ping.accuracy_m,
+                "passenger_load": ping.passenger_load,
+                "road_segment_id": ping.road_segment_id,
+                "free_flow_speed_kmh": ping.free_flow_speed_kmh,
+                "event_type": ping.event_type,
+            }
+            for ping in pings
+        ]
+        trimmed = trim_trip_edges(rows, settings.trip_trim_distance_m)
+        payload.extend(
+            build_ml_payload(
+                trip.anon_id,
+                str(trip.trip_id),
+                device.vehicle_type,
+                trimmed,
+            )
+        )
+    return payload, len(trips)
+
+
+def _empty_pipeline_result(completed_trip_count: int) -> dict:
+    return {
+        "metadata": {
+            "input_ping_count": 0,
+            "clean_ping_count": 0,
+            "trip_count": 0,
+            "input_provenance": "mixed",
+            "algorithm_type": "prototype",
+            "synthetic_prototype": False,
+            "demand_estimation": "none",
+            "demand_semantics": "no demand events",
+            "completed_trip_count": completed_trip_count,
+        },
+        "clean_pings": [],
+        "routes": [],
+        "trip_route_assignments": [],
+        "demand_hourly": [],
+        "congestion_segments": [],
+        "insights": [],
+    }
+
+
+async def _replace_network_aggregate(
+    session,
+    result: dict,
+    completed_trip_count: int,
+    previous_routes: list[dict],
+) -> dict:
+    stable_routes, stable_assignments = _stable_route_rows(
+        result,
+        previous_routes,
+    )
+    existing = (
+        await session.execute(
+            select(NetworkAggregate).where(NetworkAggregate.id == 1)
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    run_id = uuid4()
+    values = {
+        "run_id": run_id,
+        "completed_trip_count": completed_trip_count,
+        "routes": stable_routes,
+        "trip_route_assignments": stable_assignments,
+        "demand_hourly": result.get("demand_hourly", []),
+        "congestion_segments": result.get("congestion_segments", []),
+        "insights": result.get("insights", []),
+        "updated_at": now,
+    }
+    if existing is None:
+        session.add(NetworkAggregate(id=1, created_at=now, **values))
+    else:
+        for name, value in values.items():
+            setattr(existing, name, value)
+    await session.commit()
+    return {
+        "run_id": str(run_id),
+        "completed_trip_count": completed_trip_count,
+        "route_count": len(stable_routes),
+    }
+
+
+async def _aggregate_network() -> dict:
+    import pandas as pd
+
+    lock_key = "intrasense-network-aggregation"
+    async with SessionFactory() as session:
+        lock = (
+            await session.execute(
+                text(
+                    "SELECT pg_try_advisory_lock("
+                    "hashtext(:key)::bigint)"
+                ),
+                {"key": lock_key},
+            )
+        ).scalar_one()
+        if not lock:
+            return {
+                "processing_status": "skipped",
+                "reason": "aggregation_already_running",
+            }
+        try:
+            payload, completed_trip_count = await _load_network_payload(session)
+            previous = (
+                await session.execute(
+                    select(NetworkAggregate).where(NetworkAggregate.id == 1)
+                )
+            ).scalar_one_or_none()
+            previous_routes = previous.routes if previous is not None else []
+            if payload:
+                result = run_pipeline(
+                    pd.DataFrame(payload),
+                    formal_stops=None,
+                    train_model=False,
+                    provenance="mixed",
+                )
+            else:
+                result = _empty_pipeline_result(completed_trip_count)
+            return await _replace_network_aggregate(
+                session,
+                result,
+                completed_trip_count,
+                previous_routes,
+            )
+        finally:
+            await session.execute(
+                text(
+                    "SELECT pg_advisory_unlock("
+                    "hashtext(:key)::bigint)"
+                ),
+                {"key": lock_key},
+            )
+            await session.commit()
 
 
 def run_per_trip_pipeline(
@@ -225,6 +538,15 @@ async def _process_completed_trip(trip_id: str) -> dict:
             raise MLProcessingError(str(trip.trip_id), exc) from exc
     if result["processing_status"] in {"completed", "skipped"}:
         await _mark_trip_processing_completed(str(trip.trip_id))
+    try:
+        aggregation = await _aggregate_network()
+        result["network_aggregation"] = aggregation
+    except Exception as exc:
+        logger.exception(
+            "Network aggregation failed after completed trip %s",
+            trip.trip_id,
+        )
+        raise MLProcessingError(str(trip.trip_id), exc) from exc
     return result
 
 
