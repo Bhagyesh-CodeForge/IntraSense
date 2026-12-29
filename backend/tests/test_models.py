@@ -3,7 +3,7 @@
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from geoalchemy2.types import Geometry
-from app.models import Base, ConsentRecord, Device, Ping, Report, Trip
+from app.models import Base, ConsentRecord, Device, NetworkAggregate, Ping, Report, Trip
 
 
 def test_application_metadata_contains_foundation_tables() -> None:
@@ -14,6 +14,7 @@ def test_application_metadata_contains_foundation_tables() -> None:
         "reports",
         "consent_records",
         "ml_trip_outputs",
+        "network_aggregates",
     }
 
 
@@ -69,4 +70,11 @@ def test_alembic_initial_revision_is_discoverable() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     heads = script.get_heads()
 
-    assert heads == ["c5f8b3a2d9e1"]
+    assert heads == ["d7e9f2a4c6b8"]
+
+
+def test_network_aggregate_is_singleton() -> None:
+    assert NetworkAggregate.__table__.c.id.primary_key
+    assert "ck_network_aggregates_singleton" in {
+        constraint.name for constraint in NetworkAggregate.__table__.constraints
+    }
