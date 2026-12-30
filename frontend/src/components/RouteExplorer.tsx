@@ -4,7 +4,7 @@ import { AttributionControl, LngLatBounds, Map as MapLibreMap, setWorkerUrl, typ
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './RouteExplorer.css'
-import { candidateGeoJson, candidateRoutes, type CandidateRoute } from '../data/routeExplorerSamples'
+import { candidateGeoJson, type CandidateRoute } from '../data/routeExplorerSamples'
 import { MobilityAreaFilter, MobilityVehicleFilter, type MobilityAreaOption, type MobilityVehicleOption } from './MobilityFilters'
 import MobilityMapControls from './MobilityMapControls'
 import { isVehicleTypeId, vehicleFilterOptions, vehicleTypeLabel } from '../data/vehicleTypes'
@@ -12,6 +12,7 @@ import { isVehicleTypeId, vehicleFilterOptions, vehicleTypeLabel } from '../data
 setWorkerUrl(workerUrl)
 const sourceId = 'route-explorer-candidates'
 const stopSourceId = 'route-explorer-stops'
+const apiStopSourceId = 'route-explorer-api-stops'
 const overlayId = 'route-explorer-illustrative-overlay'
 const areaOptions: MobilityAreaOption[] = [
   { value: 'all', label: 'All PMRC Zones' },
@@ -44,12 +45,14 @@ export default function RouteExplorer() {
   const overlayRef = useRef(overlay)
   const [query, setQuery] = useState('')
   const [apiRoutes, setApiRoutes] = useState<CandidateRoute[]>([])
+  const [apiStops, setApiStops] = useState<Array<{ stop_candidate_id?: string; lat?: number; lon?: number }>>([])
+  const [apiStatus, setApiStatus] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading')
   const mapNode = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const [corridorsVisible, setCorridorsVisible] = useState(true)
   const corridorsVisibleRef = useRef(corridorsVisible)
   const sourceRoutes = useMemo(
-    () => apiRoutes.length ? apiRoutes : candidateRoutes,
+    () => apiRoutes,
     [apiRoutes],
   )
   const routesRef = useRef(sourceRoutes)
@@ -64,7 +67,10 @@ export default function RouteExplorer() {
   useEffect(() => {
     const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "")
     const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim()
-    if (!api || !demoKey) return
+    if (!api || !demoKey) {
+      queueMicrotask(() => setApiStatus('error'))
+      return
+    }
     void fetch(`${api}/api/v1/network/aggregate`, {
       headers: { "X-InTraSense-Demo-Key": demoKey },
     })
@@ -77,7 +83,13 @@ export default function RouteExplorer() {
             vehicle_types?: string[]
             centerline?: number[][]
           }>
+          stops?: Array<{
+            stop_candidate_id?: string
+            lat?: number
+            lon?: number
+          }>
         }
+        const stops = data.stops ?? []
         const routes = (data.routes ?? []).map((route, index): CandidateRoute => {
           const coordinates = (route.centerline ?? []).map(point => [point[1], point[0]] as [number, number])
           const vehicles = (route.vehicle_types ?? []).filter(isVehicleTypeId)
@@ -86,7 +98,7 @@ export default function RouteExplorer() {
             name: `Discovered Route ${route.route_id ?? `R${index + 1}`}`,
             area: 'all',
             trips: route.trip_count ?? 0,
-            stopCount: 0,
+            stopCount: stops.length,
             vehicles,
             lengthKm: routeLengthKm(coordinates),
             color: ['#0f8b7d','#5550d9','#d17a20','#2979a5'][index % 4],
@@ -95,9 +107,15 @@ export default function RouteExplorer() {
           }
         })
         setApiRoutes(routes)
+        setApiStops(stops)
+        setApiStatus(routes.length ? 'ready' : 'empty')
         if (routes[0]) setSelectedId(routes[0].id)
       })
-      .catch(() => setApiRoutes([]))
+      .catch(() => {
+        setApiRoutes([])
+        setApiStops([])
+        setApiStatus('error')
+      })
   }, [])
 
   useEffect(() => { routesRef.current = sourceRoutes }, [sourceRoutes])
@@ -111,9 +129,11 @@ export default function RouteExplorer() {
     const onLoad = () => {
       map.addSource(sourceId, { type: 'geojson', data: candidateGeoJson(routesRef.current) })
       map.addSource(stopSourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: routesRef.current.flatMap(route => route.stops.map((stop, index) => ({ type: 'Feature' as const, properties: { routeId: route.id, stopName: stop.name, sequence: index + 1 }, geometry: { type: 'Point' as const, coordinates: stop.coordinates } }))) } })
+      map.addSource(apiStopSourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
       map.addLayer({ id: 'route-explorer-lines-muted', type: 'line', source: sourceId, layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'line-color': ['get','color'], 'line-width': 3, 'line-opacity': 0.46 } })
       map.addLayer({ id: 'route-explorer-lines-selected', type: 'line', source: sourceId, filter: ['==',['get','routeId'],selectedIdRef.current], layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'line-color': '#0f8b7d', 'line-width': 6, 'line-opacity': 0.95 } })
       map.addLayer({ id: 'route-explorer-stops', type: 'circle', source: stopSourceId, filter: ['==',['get','routeId'],selectedIdRef.current], layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0f8b7d', 'circle-stroke-width': 2 } })
+      map.addLayer({ id: 'route-explorer-api-stops', type: 'circle', source: apiStopSourceId, layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' }, paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#0f8b7d', 'circle-stroke-width': 2 } })
       map.addSource(overlayId, { type:'geojson', data: { type:'FeatureCollection', features:[
         {type:'Feature',properties:{label:'Illustrative network overlay'},geometry:{type:'LineString',coordinates:[[73.78,18.48],[73.83,18.52],[73.88,18.54],[73.93,18.51]]}},
         {type:'Feature',properties:{label:'Illustrative network overlay'},geometry:{type:'LineString',coordinates:[[73.82,18.58],[73.85,18.53],[73.86,18.49]]}},
@@ -143,6 +163,24 @@ export default function RouteExplorer() {
       }))),
     })
   }, [sourceRoutes])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const source = map.getSource(apiStopSourceId) as GeoJSONSource | undefined
+    source?.setData({
+      type: 'FeatureCollection',
+      features: apiStops.flatMap(stop => (
+        typeof stop.lat === 'number' && typeof stop.lon === 'number'
+          ? [{
+              type: 'Feature' as const,
+              properties: { stopId: stop.stop_candidate_id ?? '' },
+              geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] },
+            }]
+          : []
+      )),
+    })
+  }, [apiStops])
 
   useEffect(() => {
     const map = mapRef.current
@@ -176,7 +214,7 @@ export default function RouteExplorer() {
     </section>
     <section className="re-workspace">
       <div className="re-map-card"><div ref={mapNode} className="re-map" role="application" aria-label="Map of synthetic candidate transit corridors in Pune"/><div className="re-map-hud"><strong>{selected ? `${selected.id} · ${selected.name}` : 'No route selected'}</strong><span>ILLUSTRATIVE SAMPLE · NOT VALIDATED</span></div><div className="re-map-legend"><b>Map legend</b><span><i className="re-legend-candidate"/>Candidate corridor</span><span><i className="re-legend-stop"/>Candidate stop cluster</span>{overlay&&<span><i className="re-legend-overlay"/>Illustrative network overlay</span>}</div><MobilityMapControls onZoomIn={()=>mapRef.current?.zoomTo((mapRef.current?.getZoom() ?? 10)+1,{duration:250})} onZoomOut={()=>mapRef.current?.zoomTo((mapRef.current?.getZoom() ?? 10)-1,{duration:250})} onReset={()=>selected&&mapRef.current?.flyTo({center:selected.coordinates[Math.floor(selected.coordinates.length/2)],zoom:12.5,duration:400})} onToggle={()=>setCorridorsVisible(visible=>!visible)} togglePressed={corridorsVisible} toggleLabel="Toggle candidate corridors and stops" /></div>
-      <aside className="re-list"><div className="re-list-heading"><div><span className="re-kicker">SAMPLE CANDIDATES</span><h2>Discovered corridors</h2></div><span className="re-count">{visibleRoutes.length}</span></div><label className="re-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search route ID or corridor" aria-label="Search route ID or corridor"/></label><div className="re-cards">{visibleRoutes.map(route=><RouteCard key={route.id} route={route} period={period} active={route.id===selected?.id} onClick={()=>setSelectedId(route.id)}/>)}{!visibleRoutes.length&&<div className="re-empty"><strong>No sample routes match</strong><span>Adjust the area, vehicle type or search.</span></div>}</div></aside>
+      <aside className="re-list"><div className="re-list-heading"><div><span className="re-kicker">API CANDIDATES</span><h2>Discovered corridors</h2></div><span className="re-count">{visibleRoutes.length}</span></div><label className="re-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search route ID or corridor" aria-label="Search route ID or corridor"/></label><div className="re-cards">{visibleRoutes.map(route=><RouteCard key={route.id} route={route} period={period} active={route.id===selected?.id} onClick={()=>setSelectedId(route.id)}/>)}{!visibleRoutes.length&&<div className="re-empty"><strong>{apiStatus==='loading'?'Loading API routes':apiStatus==='error'?'API route request failed':apiStatus==='empty'?'No API routes found':'No routes match'}</strong><span>{apiStatus==='error'?'Check the local API, demo key and network.':'Adjust the area, vehicle type or search.'}</span></div>}</div></aside>
     </section>
     {selected&&<Details route={selected} period={period}/>}
   </div>
