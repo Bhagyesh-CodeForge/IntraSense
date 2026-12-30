@@ -320,20 +320,11 @@ async def _aggregate_network() -> dict:
 
     lock_key = "intrasense-network-aggregation"
     async with SessionFactory() as session:
-        lock = (
-            await session.execute(
-                text(
-                    "SELECT pg_try_advisory_lock("
-                    "hashtext(:key)::bigint)"
-                ),
-                {"key": lock_key},
+        acquired = await _acquire_network_lock(session, lock_key)
+        if not acquired:
+            raise RuntimeError(
+                "Network aggregation lock remained busy for 60 seconds"
             )
-        ).scalar_one()
-        if not lock:
-            return {
-                "processing_status": "skipped",
-                "reason": "aggregation_already_running",
-            }
         try:
             payload, completed_trip_count = await _load_network_payload(session)
             previous = (
@@ -366,6 +357,29 @@ async def _aggregate_network() -> dict:
                 {"key": lock_key},
             )
             await session.commit()
+
+
+async def _acquire_network_lock(
+    session,
+    lock_key: str,
+    attempts: int = 60,
+    retry_delay_seconds: float = 1.0,
+) -> bool:
+    for attempt in range(attempts):
+        lock = (
+            await session.execute(
+                text(
+                    "SELECT pg_try_advisory_lock("
+                    "hashtext(:key)::bigint)"
+                ),
+                {"key": lock_key},
+            )
+        ).scalar_one()
+        if lock:
+            return True
+        if attempt + 1 < attempts:
+            await asyncio.sleep(retry_delay_seconds)
+    return False
 
 
 def run_per_trip_pipeline(

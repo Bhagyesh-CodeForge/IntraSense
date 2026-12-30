@@ -1,6 +1,8 @@
 """Tests for stable route IDs and network aggregation helpers."""
 
-from app.core.tasks import _stable_route_rows
+import asyncio
+
+from app.core.tasks import _acquire_network_lock, _stable_route_rows
 
 
 def test_stable_route_rows_reuses_previous_route_id() -> None:
@@ -53,3 +55,61 @@ def test_stable_route_rows_assigns_new_id_for_unmatched_cluster() -> None:
     routes, _ = _stable_route_rows(result, previous)
 
     assert routes[0]["route_id"] == "R43"
+
+
+class FakeLockResult:
+    def __init__(self, acquired: bool) -> None:
+        self.acquired = acquired
+
+    def scalar_one(self) -> bool:
+        return self.acquired
+
+
+class FakeLockSession:
+    def __init__(self, outcomes: list[bool]) -> None:
+        self.outcomes = outcomes
+        self.calls = 0
+
+    async def execute(self, _statement, _params):
+        outcome = self.outcomes[self.calls]
+        self.calls += 1
+        return FakeLockResult(outcome)
+
+
+def test_acquire_network_lock_retries_busy_lock(monkeypatch) -> None:
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("app.core.tasks.asyncio.sleep", fake_sleep)
+    session = FakeLockSession([False, False, True])
+
+    acquired = asyncio.run(
+        _acquire_network_lock(
+            session,
+            "test-lock",
+            attempts=3,
+            retry_delay_seconds=0.25,
+        )
+    )
+
+    assert acquired is True
+    assert session.calls == 3
+    assert sleeps == [0.25, 0.25]
+
+
+def test_acquire_network_lock_exhausts_retries() -> None:
+    session = FakeLockSession([False, False])
+
+    acquired = asyncio.run(
+        _acquire_network_lock(
+            session,
+            "test-lock",
+            attempts=2,
+            retry_delay_seconds=0,
+        )
+    )
+
+    assert acquired is False
+    assert session.calls == 2
