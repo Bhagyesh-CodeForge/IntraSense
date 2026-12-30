@@ -1,5 +1,4 @@
 import type { DemandPipelineResult } from './demandAnalytics'
-import { getDemandAnalyticsDemo } from './demandAnalyticsDemo'
 import { isVehicleTypeId } from './vehicleTypes'
 
 export type DemandAnalyticsSource = {
@@ -24,8 +23,10 @@ export function selectDemandAnalyticsSource(apiData?: DemandPipelineResult | nul
     return { kind: 'api', pipeline: apiData, reason: 'Using persisted pipeline demand_hourly records.' }
   }
   return {
-    kind: 'demo',
-    pipeline: getDemandAnalyticsDemo(),
-    reason: apiData ? 'API demand data was empty or invalid; showing the isolated synthetic demo fixture.' : 'No persisted demand analytics API data is available; showing the isolated synthetic demo fixture.',
+    kind: 'api',
+    pipeline: {},
+    reason: apiData
+      ? 'API demand data was empty or invalid.'
+      : 'No persisted demand analytics API data is available.',
   }
 }

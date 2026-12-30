@@ -16,6 +16,20 @@ export type DemandPipelineResult = {
   routes?: { route_id: string; trip_count: number }[]
   trip_route_assignments?: { trip_id: string; route_id: string; start_time?: string }[]
   insights?: string[]
+  congestion_segments?: Array<{
+    road_segment_id?: string
+    mean_speed_kmh?: number
+    free_flow_speed_kmh?: number
+    speed_ratio?: number
+    congestion_level?: string
+  }>
+  gap_analysis?: Array<{
+    lat?: number
+    lon?: number
+    nearest_formal_stop_m?: number
+    gap_flag?: boolean
+    gap_note?: string
+  }>
 }
 
 export type DemandFilters = {
