@@ -27,9 +27,11 @@ async def get_network_aggregate(
         "run_id": str(row.run_id),
         "completed_trip_count": row.completed_trip_count,
         "routes": row.routes,
+        "stops": row.stops,
         "trip_route_assignments": row.trip_route_assignments,
         "demand_hourly": row.demand_hourly,
         "congestion_segments": row.congestion_segments,
+        "gap_analysis": row.gap_analysis,
         "insights": row.insights,
         "updated_at": row.updated_at.isoformat(),
     }

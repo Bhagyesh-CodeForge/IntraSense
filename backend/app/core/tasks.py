@@ -268,9 +268,11 @@ def _empty_pipeline_result(completed_trip_count: int) -> dict:
         },
         "clean_pings": [],
         "routes": [],
+        "stops": [],
         "trip_route_assignments": [],
         "demand_hourly": [],
         "congestion_segments": [],
+        "gap_analysis": [],
         "insights": [],
     }
 
@@ -296,9 +298,11 @@ async def _replace_network_aggregate(
         "run_id": run_id,
         "completed_trip_count": completed_trip_count,
         "routes": stable_routes,
+        "stops": result.get("stops", []),
         "trip_route_assignments": stable_assignments,
         "demand_hourly": result.get("demand_hourly", []),
         "congestion_segments": result.get("congestion_segments", []),
+        "gap_analysis": result.get("gap_analysis", []),
         "insights": result.get("insights", []),
         "updated_at": now,
     }
@@ -317,6 +321,7 @@ async def _replace_network_aggregate(
 
 async def _aggregate_network() -> dict:
     import pandas as pd
+    from app.ml.formal_stops import FORMAL_STOPS
 
     lock_key = "intrasense-network-aggregation"
     async with SessionFactory() as session:
@@ -336,7 +341,7 @@ async def _aggregate_network() -> dict:
             if payload:
                 result = run_pipeline(
                     pd.DataFrame(payload),
-                    formal_stops=None,
+                    formal_stops=pd.DataFrame(FORMAL_STOPS)[["lat", "lon"]],
                     train_model=False,
                     provenance="mixed",
                 )

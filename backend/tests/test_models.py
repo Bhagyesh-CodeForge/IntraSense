@@ -70,7 +70,7 @@ def test_alembic_initial_revision_is_discoverable() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     heads = script.get_heads()
 
-    assert heads == ["d7e9f2a4c6b8"]
+    assert heads == ["e2f4a8c1b9d7"]
 
 
 def test_network_aggregate_is_singleton() -> None:

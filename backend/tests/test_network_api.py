@@ -31,9 +31,11 @@ def test_network_aggregate_returns_persisted_row() -> None:
         run_id=uuid4(),
         completed_trip_count=18,
         routes=[{"route_id": "R1", "centerline": []}],
+        stops=[{"stop_candidate_id": "STOP-0001"}],
         trip_route_assignments=[],
         demand_hourly=[],
         congestion_segments=[],
+        gap_analysis=[{"gap_flag": True}],
         insights=["route insight"],
         updated_at=datetime.now(timezone.utc),
     )
@@ -42,6 +44,8 @@ def test_network_aggregate_returns_persisted_row() -> None:
 
     assert result["completed_trip_count"] == 18
     assert result["routes"][0]["route_id"] == "R1"
+    assert result["stops"][0]["stop_candidate_id"] == "STOP-0001"
+    assert result["gap_analysis"][0]["gap_flag"] is True
     assert result["insights"] == ["route insight"]
 
 

@@ -17,9 +17,11 @@ class NetworkAggregate(Base):
     run_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False, default=uuid4)
     completed_trip_count: Mapped[int] = mapped_column(Integer, nullable=False)
     routes: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
+    stops: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
     trip_route_assignments: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
     demand_hourly: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
     congestion_segments: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
+    gap_analysis: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
     insights: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
