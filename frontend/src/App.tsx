@@ -37,6 +37,25 @@ import LandingPage from "./components/LandingPage";
 
 type Screen = "overview" | "live-mobility" | "route-explorer" | "demand-analytics" | "congestion-analysis" | "stop-explorer" | "transit-gap-analysis" | "reports-export" | "simulation";
 
+const screenValues: Screen[] = [
+  "overview",
+  "live-mobility",
+  "route-explorer",
+  "demand-analytics",
+  "congestion-analysis",
+  "stop-explorer",
+  "transit-gap-analysis",
+  "reports-export",
+  "simulation",
+];
+
+function initialScreen(): Screen {
+  const stored = window.sessionStorage.getItem("intrasense.activeScreen");
+  return stored && screenValues.includes(stored as Screen)
+    ? stored as Screen
+    : "overview";
+}
+
 const navItems: { label: string; icon: LucideIcon }[] = [
   { label: "Overview", icon: Grid2X2 },
   { label: "Live Mobility", icon: Activity },
@@ -457,13 +476,14 @@ function PlaceholderCard({
 
 function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [activeScreen, setActiveScreen] = useState<
-    Screen
-  >("overview");
+  const [activeScreen, setActiveScreen] = useState<Screen>(initialScreen);
   const [search, setSearch] = useState("");
   const [completedTripCount, setCompletedTripCount] = useState<number | null>(null);
   const [completedToday, setCompletedToday] = useState<number | null>(null);
   const [lastCompletedAt, setLastCompletedAt] = useState<string | null>(null);
+  useEffect(() => {
+    window.sessionStorage.setItem("intrasense.activeScreen", activeScreen);
+  }, [activeScreen]);
   useEffect(() => {
     const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "");
     const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim();
