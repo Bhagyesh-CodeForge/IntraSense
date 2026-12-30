@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -89,6 +90,24 @@ def _load_path(path_json: str | None, path_file: str | None) -> list[tuple[float
             raise ValueError("Each coordinate must be a two-number [lat, lon] list")
         path.append((float(coordinate[0]), float(coordinate[1])))
     return path
+
+
+def _load_corridors(corridors_file: str) -> list[dict]:
+    parsed = json.loads(Path(corridors_file).read_text(encoding="utf-8"))
+    corridors = parsed.get("corridors") if isinstance(parsed, dict) else parsed
+    if not isinstance(corridors, list) or len(corridors) < 3:
+        raise ValueError("Corridor file must contain at least 3 corridors")
+    loaded = []
+    for corridor in corridors:
+        name = corridor.get("name")
+        path = corridor.get("path")
+        if not isinstance(name, str) or not isinstance(path, list) or len(path) < 2:
+            raise ValueError("Each corridor requires a name and path")
+        loaded.append({
+            "name": name,
+            "path": [(float(point[0]), float(point[1])) for point in path],
+        })
+    return loaded
 
 
 def _request(client: httpx.Client, method: str, url: str, **kwargs) -> dict:
@@ -175,29 +194,163 @@ def replay(
     return results
 
 
+def _build_pings(
+    sampled: list[tuple[float, float]],
+    started_at: datetime,
+    interval_seconds: float,
+    peak: bool,
+) -> list[dict]:
+    pings = []
+    stop_indices = {len(sampled) // 3, 2 * len(sampled) // 3}
+    stop_dwell_pings = 31
+    timestamp = started_at
+    for index, (lat, lon) in enumerate(sampled):
+        if index in stop_indices:
+            for dwell_index in range(stop_dwell_pings):
+                event_type = None
+                if dwell_index == 0:
+                    event_type = "pickup"
+                elif dwell_index == stop_dwell_pings - 1:
+                    event_type = "dropoff"
+                pings.append({
+                    "ping_id": str(uuid4()),
+                    "timestamp": timestamp.isoformat(),
+                    "lat": lat,
+                    "lon": lon,
+                    "speed_kmh": 0,
+                    "heading": 0,
+                    "accuracy_m": 8,
+                    "event_type": event_type,
+                })
+                timestamp += timedelta(seconds=interval_seconds)
+            continue
+        middle = len(sampled) // 3 <= index <= 2 * len(sampled) // 3
+        speed = 7 if peak and middle else 20 + (index % 5)
+        pings.append({
+            "ping_id": str(uuid4()),
+            "timestamp": timestamp.isoformat(),
+            "lat": lat,
+            "lon": lon,
+            "speed_kmh": speed,
+            "heading": 0,
+            "accuracy_m": 8,
+        })
+        timestamp += timedelta(seconds=interval_seconds)
+    return pings
+
+
+def replay_corridors(
+    api_base: str,
+    demo_key: str,
+    corridors: list[dict],
+    trip_count: int,
+    duration_minutes: float,
+    interval_seconds: float,
+    seed: int,
+) -> list[dict]:
+    if trip_count != 100:
+        raise ValueError("Corridor replay requires exactly 100 trips")
+    if len(corridors) < 3 or len(corridors) > 4:
+        raise ValueError("Corridor replay requires 3-4 corridors")
+    ping_count = int(duration_minutes * 60 / interval_seconds) + 1
+    if ping_count + 62 > 500:
+        raise ValueError("Corridor replay exceeds the normal 500-ping batch limit")
+    results = []
+    now = datetime.now(timezone.utc)
+    with httpx.Client(base_url=api_base, timeout=30.0) as client:
+        for trip_index in range(trip_count):
+            corridor = corridors[trip_index % len(corridors)]
+            varied = _vary_path(corridor["path"], trip_index, seed)
+            sampled = _sample_path(varied, ping_count)
+            day = (trip_index * 14) // trip_count
+            peak = trip_index % 2 == 0
+            hour = (
+                (8 if trip_index % 4 == 0 else 17)
+                if peak
+                else (11 if trip_index % 4 == 1 else 20)
+            )
+            started_at = (
+                now - timedelta(days=day)
+            ).replace(hour=hour, minute=(trip_index * 7) % 60, second=0, microsecond=0)
+            pings = _build_pings(sampled, started_at, interval_seconds, peak)
+            start = _request(
+                client,
+                "POST",
+                "/api/v1/trips/start",
+                headers={"X-InTraSense-Demo-Key": demo_key},
+                json={
+                    "vehicle_type": "shared_auto",
+                    "consent": True,
+                    "started_at": started_at.isoformat(),
+                },
+            )
+            time.sleep(2.1)
+            auth = {"Authorization": f"Bearer {start['access_token']}"}
+            ingested = _request(
+                client,
+                "POST",
+                "/api/v1/ingest/pings",
+                headers=auth,
+                json={"trip_id": start["trip_id"], "pings": pings},
+            )
+            time.sleep(0.55)
+            ended = _request(
+                client,
+                "POST",
+                "/api/v1/trips/end",
+                headers=auth,
+                json={
+                    "trip_id": start["trip_id"],
+                    "ended_at": pings[-1]["timestamp"],
+                },
+            )
+            time.sleep(2.1)
+            results.append({
+                "trip_id": start["trip_id"],
+                "corridor": corridor["name"],
+                "started_at": started_at.isoformat(),
+                "accepted": ingested["accepted"],
+                "processing_status": ended["processing_status"],
+            })
+    return results
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--api-base", default="http://127.0.0.1:8000")
     parser.add_argument("--demo-key", default=os.environ.get("DEMO_API_KEY"))
     parser.add_argument("--path-json")
     parser.add_argument("--path-file")
-    parser.add_argument("--trips", type=int, default=5)
+    parser.add_argument("--corridors-file", default="scripts/replay_corridors.json")
+    parser.add_argument("--trips", type=int, default=100)
     parser.add_argument("--duration-minutes", type=float, default=15)
     parser.add_argument("--interval-seconds", type=float, default=5)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if not args.demo_key:
         raise SystemExit("Set --demo-key or DEMO_API_KEY")
-    path = _load_path(args.path_json, args.path_file)
-    results = replay(
-        args.api_base,
-        args.demo_key,
-        path,
-        args.trips,
-        args.duration_minutes,
-        args.interval_seconds,
-        args.seed,
-    )
+    if args.path_json or args.path_file:
+        path = _load_path(args.path_json, args.path_file)
+        results = replay(
+            args.api_base,
+            args.demo_key,
+            path,
+            args.trips,
+            args.duration_minutes,
+            args.interval_seconds,
+            args.seed,
+        )
+    else:
+        corridors = _load_corridors(args.corridors_file)
+        results = replay_corridors(
+            args.api_base,
+            args.demo_key,
+            corridors,
+            args.trips,
+            args.duration_minutes,
+            args.interval_seconds,
+            args.seed,
+        )
     print(json.dumps(results, indent=2))
 
 
