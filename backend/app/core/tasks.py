@@ -353,6 +353,9 @@ async def _aggregate_network() -> dict:
                 completed_trip_count,
                 previous_routes,
             )
+        except Exception:
+            await session.rollback()
+            raise
         finally:
             await session.execute(
                 text(
