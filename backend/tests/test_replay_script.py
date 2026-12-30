@@ -1,6 +1,12 @@
 """Tests for replay path generation."""
 
-from scripts.replay_trip import _build_pings, _load_corridors, _sample_path, _vary_path
+from scripts.replay_trip import (
+    _build_pings,
+    _load_corridors,
+    _past_started_at,
+    _sample_path,
+    _vary_path,
+)
 
 
 def test_vary_path_creates_distinct_trips_without_changing_endpoints() -> None:
@@ -59,3 +65,12 @@ def test_load_corridors_requires_three_or_more() -> None:
             pass
         else:
             raise AssertionError("Two corridors should be rejected")
+
+
+def test_past_started_at_moves_future_hour_to_previous_day() -> None:
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 30, 5, 58, tzinfo=timezone.utc)
+    started_at = _past_started_at(now, 0, 8, 0)
+
+    assert started_at == datetime(2026, 12, 29, 8, 0, tzinfo=timezone.utc)

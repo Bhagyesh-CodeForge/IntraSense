@@ -239,6 +239,23 @@ def _build_pings(
     return pings
 
 
+def _past_started_at(
+    now: datetime,
+    day: int,
+    hour: int,
+    minute: int,
+) -> datetime:
+    started_at = (now - timedelta(days=day)).replace(
+        hour=hour,
+        minute=minute,
+        second=0,
+        microsecond=0,
+    )
+    if started_at >= now:
+        started_at -= timedelta(days=1)
+    return started_at
+
+
 def replay_corridors(
     api_base: str,
     demo_key: str,
@@ -269,9 +286,12 @@ def replay_corridors(
                 if peak
                 else (11 if trip_index % 4 == 1 else 20)
             )
-            started_at = (
-                now - timedelta(days=day)
-            ).replace(hour=hour, minute=(trip_index * 7) % 60, second=0, microsecond=0)
+            started_at = _past_started_at(
+                now,
+                day,
+                hour,
+                (trip_index * 7) % 60,
+            )
             pings = _build_pings(sampled, started_at, interval_seconds, peak)
             start = _request(
                 client,
