@@ -172,14 +172,21 @@ function Sidebar({
 }
 
 function Header({
+  activeScreen,
   onMenu,
   search,
   onSearchChange,
 }: {
+  activeScreen: Screen;
   onMenu: () => void;
   search: string;
   onSearchChange: (value: string) => void;
 }) {
+  const dataMode = activeScreen === "overview"
+    ? "MIXED API / SAMPLE"
+    : activeScreen === "route-explorer" || activeScreen === "demand-analytics"
+      ? "API + SIMULATED REPLAY"
+      : "SAMPLE DATA";
   return (
     <header className="fixed top-0 right-0 z-30 flex h-16 w-full items-center justify-between gap-3 border-b border-slate-200/80 bg-white/90 px-4 shadow-sm backdrop-blur lg:left-72 lg:w-[calc(100%-18rem)] lg:px-7">
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -226,7 +233,7 @@ function Header({
       </div>
       <div className="flex shrink-0 items-center gap-2 sm:gap-4">
         <span className="hidden rounded-md bg-indigo-50 px-2.5 py-1.5 font-mono text-[10px] text-indigo-800 2xl:inline">
-          SAMPLE DATASET
+          {dataMode}
         </span>
         <button
           aria-label="Notifications (demo)"
@@ -280,6 +287,7 @@ function PlannerLayout({
         onNavigate={onNavigate}
       />
       <Header
+        activeScreen={activeScreen}
         onMenu={onOpenSidebar}
         search={search}
         onSearchChange={onSearchChange}
@@ -454,6 +462,8 @@ function App() {
   >("overview");
   const [search, setSearch] = useState("");
   const [completedTripCount, setCompletedTripCount] = useState<number | null>(null);
+  const [completedToday, setCompletedToday] = useState<number | null>(null);
+  const [lastCompletedAt, setLastCompletedAt] = useState<string | null>(null);
   useEffect(() => {
     const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "");
     const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim();
@@ -463,11 +473,21 @@ function App() {
     })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Overview request failed (${response.status})`);
-        const data = await response.json() as { total_completed_trips?: number };
+        const data = await response.json() as {
+          total_completed_trips?: number;
+          completed_today?: number;
+          last_completed_trip_at?: string | null;
+        };
         if (typeof data.total_completed_trips !== "number") throw new Error("Invalid overview response");
         setCompletedTripCount(data.total_completed_trips);
+        setCompletedToday(typeof data.completed_today === "number" ? data.completed_today : null);
+        setLastCompletedAt(data.last_completed_trip_at ?? null);
       })
-      .catch(() => setCompletedTripCount(null));
+      .catch(() => {
+        setCompletedTripCount(null);
+        setCompletedToday(null);
+        setLastCompletedAt(null);
+      });
   }, []);
   const overviewKpis = kpis.map((item, index) =>
     index === 3
@@ -475,8 +495,10 @@ function App() {
           ...item,
           label: "Completed Trips",
           value: completedTripCount === null ? "—" : String(completedTripCount),
-          change: completedTripCount === null ? "pending" : "live",
-          detail: "Persisted completed trips from backend",
+          change: completedTripCount === null ? "pending" : `${completedToday ?? 0} today`,
+          detail: lastCompletedAt
+            ? `Last completed ${new Date(lastCompletedAt).toLocaleString()} · replayed trips are simulated`
+            : "Persisted completed trips from backend · replayed trips are simulated",
         }
       : item,
   );

@@ -205,7 +205,7 @@ export default function RouteExplorer() {
   }
 
   return <div className="route-explorer">
-    <div className="re-heading"><div><div className="re-title-row"><h1>Route Explorer</h1><span className="re-badge"><i />Sample Telemetry Data</span></div><p>Automatically discovered candidate informal transit corridors and candidate stop clusters. Synthetic examples only; routes are not validated or official.</p></div><button className="re-button" onClick={exportGeoJson}><Download size={15}/>Export GeoJSON</button></div>
+    <div className="re-heading"><div><div className="re-title-row"><h1>Route Explorer</h1><span className="re-badge"><i />SIMULATED REPLAY DATA</span></div><p>API routes and stop candidates from persisted network aggregation. Replayed trips are simulated; real phone trips remain real.</p></div><button className="re-button" onClick={exportGeoJson}><Download size={15}/>Export GeoJSON</button></div>
     <section className="re-filters" aria-label="Route filters">
       <MobilityAreaFilter id="re-area" value={area} options={areaOptions} onChange={setArea} />
       <MobilityVehicleFilter options={vehicleOptions} selected={vehicleTypes} onToggle={type => setVehicleTypes(current => current.includes(type) ? current.filter(item => item !== type) : [...current, type])} />

@@ -268,7 +268,7 @@ export default function DemandAnalytics({ apiData = null, loading = false, error
   return <div className="live-mobility demand-analytics">
     <div className="da-main">
       <section className="da-heading">
-        <div><div className="da-title-row"><h1>Demand Analytics</h1><span className={`da-badge ${source.kind === 'demo' ? 'demo' : ''}`}><i />{source.kind === 'demo' ? 'SYNTHETIC DEMO DATA' : view.syntheticPrototype ? 'SYNTHETIC SAMPLE DATA · API' : 'PIPELINE DATA'}</span></div>
+        <div><div className="da-title-row"><h1>Demand Analytics</h1><span className={`da-badge ${source.kind === 'demo' ? 'demo' : ''}`}><i />{source.kind === 'demo' ? 'SYNTHETIC DEMO DATA' : view.syntheticPrototype ? 'SYNTHETIC SAMPLE DATA · API' : 'API + SIMULATED REPLAY'}</span></div>
           <p>Explore pickup and drop-off demand patterns across Pune's informal transit network.</p>
           <small>{source.kind === 'demo' ? 'Simulated deterministic demonstration values — not actual passenger counts or validated field observations.' : `${view.syntheticPrototype ? 'Synthetic pipeline prototype · ' : ''}${pipeline.metadata?.demand_semantics ?? view.demandSemantics}`}</small>
         </div>
