@@ -34,6 +34,7 @@ import Simulation from "./components/Simulation";
 import DriverInterface from "./components/DriverInterface";
 import CommuterInterface from "./components/commuter/CommuterInterface";
 import LandingPage from "./components/LandingPage";
+import { fetchNetworkAggregate, type NetworkAggregate } from "./data/networkApi";
 
 type Screen = "overview" | "live-mobility" | "route-explorer" | "demand-analytics" | "congestion-analysis" | "stop-explorer" | "transit-gap-analysis" | "reports-export" | "simulation";
 
@@ -482,6 +483,8 @@ function App() {
   const [completedToday, setCompletedToday] = useState<number | null>(null);
   const [lastCompletedAt, setLastCompletedAt] = useState<string | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [networkData, setNetworkData] = useState<NetworkAggregate | null>(null);
+  const [networkError, setNetworkError] = useState<string | null>(null);
   useEffect(() => {
     window.sessionStorage.setItem("intrasense.activeScreen", activeScreen);
   }, [activeScreen]);
@@ -513,6 +516,17 @@ function App() {
         setLastCompletedAt(null);
         setOverviewError(reason instanceof Error ? reason.message : "Overview API request failed");
       });
+  }, []);
+  useEffect(() => {
+    const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "");
+    const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim();
+    if (!api || !demoKey) {
+      queueMicrotask(() => setNetworkError(!api ? "VITE_API_BASE_URL is missing" : "VITE_DEMO_API_KEY is missing"));
+      return;
+    }
+    void fetchNetworkAggregate(api, demoKey)
+      .then(setNetworkData)
+      .catch((reason: unknown) => setNetworkError(reason instanceof Error ? reason.message : "Network aggregate request failed"));
   }, []);
   const overviewKpis = kpis.map((item, index) =>
     index === 3
@@ -561,7 +575,12 @@ function App() {
               <KpiCard key={item.label} item={item} />
             ))}
           </section>
-          <MobilityMap />
+          <MobilityMap
+            routes={networkData?.routes ?? []}
+            stops={networkData?.stops ?? []}
+            loading={!networkData && !networkError}
+            error={networkError ?? ""}
+          />
           <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-3">
             <PlaceholderCard
               eyebrow="Demand patterns"
@@ -595,30 +614,23 @@ function App() {
                   AI Mobility Insights
                 </h2>
                 <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">
-                  Insight cards will appear here when analysis is connected. No
-                  AI-generated or operational findings are shown in this demo
-                  screen.
+                  Rule-based insights returned by the persisted network aggregate API.
                 </p>
               </div>
             </div>
             <div className="mt-4 grid gap-3 md:grid-cols-3">
-              {[
-                "Demand opportunity",
-                "Network performance",
-                "Planning recommendation",
-              ].map((label) => (
-                <div
-                  key={label}
-                  className="rounded-lg border border-teal-100/80 bg-white/80 p-3"
-                >
-                  <div className="text-xs font-semibold text-slate-700">
-                    {label}
-                  </div>
-                  <div className="mt-2 text-[10px] text-slate-500">
-                    Insight placeholder | No analysis connected
-                  </div>
+              {networkError ? (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700" role="alert">
+                  API error: {networkError}
                 </div>
-              ))}
+              ) : networkData?.insights?.length ? networkData.insights.map((insight, index) => (
+                <div key={`${index}-${insight}`} className="rounded-lg border border-teal-100/80 bg-white/80 p-3">
+                  <div className="text-xs font-semibold text-slate-700">Network insight {index + 1}</div>
+                  <div className="mt-2 text-[10px] text-slate-500">{insight}</div>
+                </div>
+              )) : (
+                <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-500">No insights returned by the API.</div>
+              )}
             </div>
           </section>
           <CorridorTable />

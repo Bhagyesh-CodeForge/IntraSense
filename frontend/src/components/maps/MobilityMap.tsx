@@ -1,163 +1,99 @@
-import { useEffect, useRef, useState } from 'react'
-import { Layers2, LocateFixed, Truck } from 'lucide-react'
-import { AttributionControl, Map as MapLibreMap, NavigationControl, Popup, setWorkerUrl, type ExpressionSpecification, type MapLayerMouseEvent } from 'maplibre-gl'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Layers2, LocateFixed, MapPinned } from 'lucide-react'
+import { AttributionControl, LngLatBounds, Map as MapLibreMap, NavigationControl, Popup, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { illustrativeCorridors } from '../../data/maps/illustrativeCorridors'
-import { illustrativeVehicles } from '../../data/maps/illustrativeVehicles'
-import { isVehicleTypeId, vehicleTypeById, vehicleTypeLabel, vehicleTypeConfig } from '../../data/vehicleTypes'
+import type { NetworkRoute, NetworkStop } from '../../data/networkApi'
 
-// Configure the v6 worker once when this module loads, before any map is created.
 setWorkerUrl(workerUrl)
 
-const corridorSourceId = 'illustrative-corridors'
-const corridorLayerId = 'illustrative-corridor-lines'
-const vehicleSourceId = 'illustrative-vehicles'
-const vehicleLayerId = 'illustrative-vehicle-points'
-const vehicleColorExpression = ['match', ['get', 'vehicleType'], ...vehicleTypeConfig.flatMap(({ id }) => [id, vehicleTypeById[id].color]), '#64748b'] as unknown as ExpressionSpecification
-export default function MobilityMap() {
+type Props = { routes: NetworkRoute[]; stops: NetworkStop[]; loading: boolean; error: string }
+
+function routeGeoJson(routes: NetworkRoute[]) {
+  return { type: 'FeatureCollection' as const, features: routes.flatMap((route, index) => {
+    const coordinates = (route.centerline ?? []).map(point => [point[1], point[0]] as [number, number])
+    if (coordinates.length < 2) return []
+    return [{ type: 'Feature' as const, properties: { id: route.route_id ?? `R${index + 1}` }, geometry: { type: 'LineString' as const, coordinates } }]
+  }) }
+}
+
+function stopGeoJson(stops: NetworkStop[]) {
+  return { type: 'FeatureCollection' as const, features: stops.flatMap((stop, index) => {
+    if (typeof stop.lat !== 'number' || typeof stop.lon !== 'number') return []
+    return [{ type: 'Feature' as const, properties: { id: stop.stop_candidate_id ?? `STOP-${index}` }, geometry: { type: 'Point' as const, coordinates: [stop.lon, stop.lat] as [number, number] } }]
+  }) }
+}
+
+export default function MobilityMap({ routes, stops, loading, error }: Props) {
   const mapElement = useRef<HTMLDivElement>(null)
   const mapFrame = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const popupRef = useRef<Popup | null>(null)
-  const [corridorsVisible, setCorridorsVisible] = useState(true)
-  const [vehiclesVisible, setVehiclesVisible] = useState(true)
-  const corridorsVisibleRef = useRef(corridorsVisible)
-  const vehiclesVisibleRef = useRef(vehiclesVisible)
-
-  useEffect(() => {
-    corridorsVisibleRef.current = corridorsVisible
-    vehiclesVisibleRef.current = vehiclesVisible
-  }, [corridorsVisible, vehiclesVisible])
+  const [routesVisible, setRoutesVisible] = useState(true)
+  const [stopsVisible, setStopsVisible] = useState(true)
+  const [mapReady, setMapReady] = useState(false)
+  const routeData = useMemo(() => routeGeoJson(routes), [routes])
+  const stopData = useMemo(() => stopGeoJson(stops), [stops])
 
   useEffect(() => {
     if (!mapElement.current) return
-
-    const map = new MapLibreMap({
-      container: mapElement.current,
-      style: 'https://tiles.openfreemap.org/styles/liberty',
-      center: [73.8567, 18.5204],
-      zoom: 11.5,
-      attributionControl: false,
-    })
+    const map = new MapLibreMap({ container: mapElement.current, style: 'https://tiles.openfreemap.org/styles/liberty', center: [73.8567, 18.5204], zoom: 11.5, attributionControl: false })
     mapRef.current = map
     map.addControl(new NavigationControl({ showCompass: true }), 'top-right')
     map.addControl(new AttributionControl({ compact: true }), 'bottom-right')
-
-    const handleError = (event: { error: unknown }) => {
-      console.error('[INTRASENSE map] error event', event.error ?? event)
-    }
-    const handleContextLost = (event: Event) => {
-      event.preventDefault()
-      console.error('[INTRASENSE map] WebGL context lost')
-    }
-    const handleContextRestored = () => {
-      console.info('[INTRASENSE map] WebGL context restored')
-    }
-    map.on('error', handleError)
-    map.getCanvas().addEventListener('webglcontextlost', handleContextLost)
-    map.getCanvas().addEventListener('webglcontextrestored', handleContextRestored)
-
-    const handleVehicleClick = (event: MapLayerMouseEvent) => {
-      const feature = event.features?.[0]
-      if (!feature?.geometry || feature.geometry.type !== 'Point') return
-      const coordinates = feature.geometry.coordinates as [number, number]
-      const properties = feature.properties ?? {}
-      const identifier = typeof properties.identifier === 'string' ? properties.identifier : 'Sample vehicle'
-      const vehicleType = typeof properties.vehicleType === 'string' && isVehicleTypeId(properties.vehicleType) ? vehicleTypeLabel(properties.vehicleType) : 'Illustrative vehicle'
-      popupRef.current?.remove()
-      const content = document.createElement('div')
-      content.style.font = '13px/1.5 system-ui, sans-serif'
-      const type = document.createElement('strong')
-      type.textContent = vehicleType
-      const details = document.createElement('span')
-      details.textContent = `${identifier} - Illustrative sample`
-      content.append(type, document.createElement('br'), details)
-      popupRef.current = new Popup({ offset: 12, closeButton: true })
-        .setLngLat(coordinates)
-        .setDOMContent(content)
-        .addTo(map)
-    }
-
-    map.on('load', () => {
-      if (!map.getSource(corridorSourceId)) map.addSource(corridorSourceId, { type: 'geojson', data: illustrativeCorridors })
-      if (!map.getLayer(corridorLayerId)) map.addLayer({
-        id: corridorLayerId,
-        type: 'line',
-        source: corridorSourceId,
-        layout: { visibility: corridorsVisibleRef.current ? 'visible' : 'none' },
-        paint: { 'line-color': '#26b5a3', 'line-width': 4, 'line-opacity': 0.88 },
+    const onLoad = () => {
+      map.addSource('overview-routes', { type: 'geojson', data: routeData })
+      map.addLayer({ id: 'overview-route-lines', type: 'line', source: 'overview-routes', paint: { 'line-color': '#26b5a3', 'line-width': 4, 'line-opacity': .9 } })
+      map.addSource('overview-stops', { type: 'geojson', data: stopData })
+      map.addLayer({ id: 'overview-stop-points', type: 'circle', source: 'overview-stops', paint: { 'circle-radius': 6, 'circle-color': '#5550d9', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
+      map.on('click', 'overview-stop-points', event => {
+        const feature = event.features?.[0]
+        const id = feature?.properties?.id
+        if (typeof id !== 'string') return
+        popupRef.current?.remove()
+        popupRef.current = new Popup({ closeButton: true }).setLngLat(event.lngLat).setText(id).addTo(map)
       })
-      if (!map.getSource(vehicleSourceId)) map.addSource(vehicleSourceId, { type: 'geojson', data: illustrativeVehicles })
-      if (!map.getLayer(vehicleLayerId)) map.addLayer({
-        id: vehicleLayerId,
-        type: 'circle',
-        source: vehicleSourceId,
-        layout: { visibility: vehiclesVisibleRef.current ? 'visible' : 'none' },
-        paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 5, 15, 8],
-          'circle-color': vehicleColorExpression,
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 2,
-        },
-      })
-      map.on('click', vehicleLayerId, handleVehicleClick)
-      map.on('mouseenter', vehicleLayerId, () => { map.getCanvas().style.cursor = 'pointer' })
-      map.on('mouseleave', vehicleLayerId, () => { map.getCanvas().style.cursor = '' })
-    })
-
-    const resizeMap = () => {
-      map.resize()
+      setMapReady(true)
     }
-    const observer = new ResizeObserver(resizeMap)
+    map.on('load', onLoad)
+    const observer = new ResizeObserver(() => map.resize())
     observer.observe(mapFrame.current ?? mapElement.current)
-    const initialResize = window.requestAnimationFrame(() => resizeMap())
-    map.once('style.load', resizeMap)
-
-    return () => {
-      observer.disconnect()
-      window.cancelAnimationFrame(initialResize)
-      map.getCanvas().removeEventListener('webglcontextlost', handleContextLost)
-      map.getCanvas().removeEventListener('webglcontextrestored', handleContextRestored)
-      popupRef.current?.remove()
-      popupRef.current = null
-      map.remove()
-      mapRef.current = null
-    }
+    const frame = requestAnimationFrame(() => map.resize())
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); popupRef.current?.remove(); map.off('load', onLoad); map.remove(); mapRef.current = null }
   }, [])
 
   useEffect(() => {
-    corridorsVisibleRef.current = corridorsVisible
-    const map = mapRef.current
-    if (map?.getLayer(corridorLayerId)) {
-      map.setLayoutProperty(corridorLayerId, 'visibility', corridorsVisible ? 'visible' : 'none')
-    }
-  }, [corridorsVisible])
-
-  useEffect(() => {
-    vehiclesVisibleRef.current = vehiclesVisible
-    const map = mapRef.current
-    if (map?.getLayer(vehicleLayerId)) {
-      map.setLayoutProperty(vehicleLayerId, 'visibility', vehiclesVisible ? 'visible' : 'none')
-    }
-  }, [vehiclesVisible])
+    if (!mapReady) return
+    const routeSource = mapRef.current?.getSource('overview-routes') as GeoJSONSource | undefined
+    const stopSource = mapRef.current?.getSource('overview-stops') as GeoJSONSource | undefined
+    routeSource?.setData(routeData)
+    stopSource?.setData(stopData)
+    if (mapRef.current?.getLayer('overview-route-lines')) mapRef.current.setLayoutProperty('overview-route-lines', 'visibility', routesVisible ? 'visible' : 'none')
+    if (mapRef.current?.getLayer('overview-stop-points')) mapRef.current.setLayoutProperty('overview-stop-points', 'visibility', stopsVisible ? 'visible' : 'none')
+  }, [routeData, stopData, mapReady, routesVisible, stopsVisible])
 
   function resetView() {
-    mapRef.current?.flyTo({ center: [73.8567, 18.5204], zoom: 11.5, essential: true })
+    const points = routes.flatMap(route => (route.centerline ?? []).map(point => [point[1], point[0]] as [number, number]))
+    const stopPoints = stops.flatMap(stop => typeof stop.lat === 'number' && typeof stop.lon === 'number' ? [[stop.lon, stop.lat] as [number, number]] : [])
+    const bounds = [...points, ...stopPoints].reduce((value, point) => value.extend(point), new LngLatBounds())
+    if (points.length || stopPoints.length) mapRef.current?.fitBounds(bounds, { padding: 60, maxZoom: 12, duration: 400 })
+    else mapRef.current?.flyTo({ center: [73.8567, 18.5204], zoom: 11.5, duration: 400 })
   }
 
   return <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-      <div><div className="font-display text-base font-semibold text-slate-900">Pune Mobility Network</div><div className="mt-0.5 text-xs text-slate-500">Illustrative map data � Synthetic demonstration coordinates</div></div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" aria-pressed={corridorsVisible} onClick={() => setCorridorsVisible(value => !value)} className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[10px] font-semibold transition ${corridorsVisible ? 'border-teal-200 bg-teal-50 text-teal-800' : 'border-slate-200 bg-white text-slate-500'}`}><Layers2 size={14}/>Corridors</button>
-        <button type="button" aria-pressed={vehiclesVisible} onClick={() => setVehiclesVisible(value => !value)} className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[10px] font-semibold transition ${vehiclesVisible ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-slate-200 bg-white text-slate-500'}`}><Truck size={14}/>Vehicles</button>
-        <button type="button" onClick={resetView} className="grid size-8 place-items-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50" aria-label="Reset map view"><LocateFixed size={15}/></button>
+      <div><div className="font-display text-base font-semibold text-slate-900">Pune Mobility Network</div><div className="mt-0.5 text-xs text-slate-500">Persisted API routes and stop candidates</div></div>
+      <div className="flex gap-2">
+        <button type="button" aria-pressed={routesVisible} onClick={() => setRoutesVisible(value => !value)} className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[10px] font-semibold"><Layers2 size={14}/>Routes</button>
+        <button type="button" aria-pressed={stopsVisible} onClick={() => setStopsVisible(value => !value)} className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[10px] font-semibold"><MapPinned size={14}/>Stops</button>
+        <button type="button" onClick={resetView} className="grid size-8 place-items-center rounded-md border" aria-label="Reset map view"><LocateFixed size={15}/></button>
       </div>
     </div>
     <div ref={mapFrame} className="relative h-[360px] w-full bg-slate-900 sm:h-[480px] lg:h-[580px]">
-      <div ref={mapElement} className="absolute inset-0" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} aria-label="Interactive illustrative mobility map of Pune" role="application" />
-      <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-md border border-white/10 bg-slate-950/80 px-3 py-2 text-[10px] text-slate-100 shadow-lg sm:left-4 sm:top-4"><span className="font-semibold">DEMONSTRATION DATA</span><span className="ml-2 text-slate-300">Not live � Not verified routes</span></div>
+      <div ref={mapElement} className="absolute inset-0" role="application" aria-label="API route and stop map" />
+      {loading && <div className="absolute inset-0 grid place-items-center bg-slate-950/70 text-xs text-white">Loading API routes and stops…</div>}
+      {error && <div className="absolute inset-0 grid place-items-center bg-slate-950/85 p-6 text-center text-xs text-red-200" role="alert">API error: {error}</div>}
+      {!loading && !error && !routes.length && !stops.length && <div className="absolute inset-0 grid place-items-center bg-slate-950/70 text-xs text-white">No routes or stops returned by the API.</div>}
     </div>
   </section>
 }
