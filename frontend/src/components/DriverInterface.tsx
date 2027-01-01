@@ -10,6 +10,14 @@ const VEHICLE_KEY = "intrasense.driver.vehicle.v1";
 type Screen = "welcome" | "vehicle" | "home" | "active" | "sync" | "summary" | "recovery" | "start-recovery";
 type SyncState = "idle" | "offline" | "syncing" | "synced" | "failed";
 type GpsState = "waiting" | "ready" | "weak" | "error";
+type WakeLockSentinel = {
+  released: boolean;
+  release(): Promise<void>;
+  addEventListener(type: "release", listener: () => void): void;
+};
+type WakeLockNavigator = Navigator & {
+  wakeLock?: { request(type: "screen"): Promise<WakeLockSentinel> };
+};
 type Fix = { lat: number; lon: number; speed: number; heading: number | null; accuracy: number | null; at: number };
 const PING_INTERVAL_MS = 5000;
 const SYNC_BATCH_SIZE = 100;
@@ -93,6 +101,7 @@ export default function DriverInterface() {
   const [error, setError] = useState("");
   const [now, setNow] = useState(0);
   const [lastFix, setLastFix] = useState<Fix | null>(null);
+  const [wakeLockState, setWakeLockState] = useState<"active" | "released" | "unavailable">("released");
   const watcherRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const latestFixRef = useRef<Fix | null>(null);
@@ -103,6 +112,7 @@ export default function DriverInterface() {
   const syncLockRef = useRef(false);
   const finishRequestedRef = useRef(false);
   const finishingRef = useRef(false);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const api = apiRoot();
 
   const patchSession = useCallback((change: Partial<TripSession>) => {
@@ -205,13 +215,53 @@ export default function DriverInterface() {
     } finally { syncLockRef.current = false; }
   }, [api, patchSession]);
 
+  const requestWakeLock = useCallback(async () => {
+    const wakeLock = (navigator as WakeLockNavigator).wakeLock;
+    if (!wakeLock) {
+      setWakeLockState("unavailable");
+      setError("Screen wake lock is unavailable. Keep the phone screen on manually during the trip.");
+      return;
+    }
+    try {
+      const sentinel = await wakeLock.request("screen");
+      wakeLockRef.current = sentinel;
+      setWakeLockState("active");
+      sentinel.addEventListener("release", () => {
+        if (wakeLockRef.current === sentinel) {
+          wakeLockRef.current = null;
+          setWakeLockState("released");
+        }
+      });
+    } catch {
+      setWakeLockState("unavailable");
+      setError("Screen wake lock could not be requested. Keep the phone screen on manually during the trip.");
+    }
+  }, []);
+
+  const releaseWakeLock = useCallback(async () => {
+    const sentinel = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (!sentinel) {
+      setWakeLockState("released");
+      return;
+    }
+    try {
+      await sentinel.release();
+      setWakeLockState("released");
+    } catch {
+      setWakeLockState("unavailable");
+      setError("Screen wake lock could not be released.");
+    }
+  }, []);
+
   const stopTracking = useCallback(() => {
     if (watcherRef.current !== null && navigator.geolocation) navigator.geolocation.clearWatch(watcherRef.current);
     if (pingTimerRef.current !== null) window.clearInterval(pingTimerRef.current);
     watcherRef.current = null;
     pingTimerRef.current = null;
     setTracking(false);
-  }, []);
+    void releaseWakeLock();
+  }, [releaseWakeLock]);
 
   const endOnServer = useCallback(async (active: TripSession) => {
     if (finishingRef.current) return;
@@ -323,6 +373,16 @@ export default function DriverInterface() {
     return () => window.clearTimeout(timer);
   }, [online, pendingCount, session, finishTrip]);
 
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && tracking && session?.status === "active") void requestWakeLock();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [tracking, session?.status, requestWakeLock]);
+
+  useEffect(() => () => { void releaseWakeLock(); }, [releaseWakeLock]);
+
   async function startTrip() {
     if (!vehicle || !consent || starting) return;
     setStarting(true); setError(""); setMessage("");
@@ -346,7 +406,7 @@ export default function DriverInterface() {
         sessionRef.current = created; previousPointRef.current = null; latestFixRef.current = null;
         setSession(created);
         await clearStartIntent();
-        setStartIntent(null); setPendingCount(0); setSyncState("idle"); setGpsState("waiting"); setTracking(true); setNow(Date.now()); go("active");
+        setStartIntent(null); setPendingCount(0); setSyncState("idle"); setGpsState("waiting"); setTracking(true); setNow(Date.now()); go("active"); void requestWakeLock();
       } catch (reason) {
         if (reason instanceof HttpApiError && reason.status >= 400 && reason.status < 500) {
           await clearStartIntent().catch(() => undefined);
@@ -422,12 +482,12 @@ export default function DriverInterface() {
         <footer className="driver-privacy-note"><LockKeyhole size={14}/> Location is collected during active trips only</footer>
       </>}
       {screen === "active" || screen === "sync" ? session?.status === "active" && <div hidden={screen !== "active"} aria-hidden={screen !== "active"}>
-        <div className="driver-live-status"><span className={online ? "status-online" : "status-offline"}>{online ? <Wifi size={15}/> : <Wifi size={15}/>} {online ? "Network available" : "Offline"}</span><span className={`gps-${gpsState}`}>{gpsState === "ready" ? <Navigation size={15}/> : gpsState === "error" ? <XCircle size={15}/> : <MapPin size={15}/>} GPS {gpsState === "ready" ? "tracking" : gpsState === "weak" ? "low accuracy" : gpsState === "error" ? "unavailable" : "acquiring"}</span></div>
+        <div className="driver-live-status"><span className={online ? "status-online" : "status-offline"}>{online ? <Wifi size={15}/> : <Wifi size={15}/>} {online ? "Network available" : "Offline"}</span><span className={`gps-${gpsState}`}>{gpsState === "ready" ? <Navigation size={15}/> : gpsState === "error" ? <XCircle size={15}/> : <MapPin size={15}/>} GPS {gpsState === "ready" ? "tracking" : gpsState === "weak" ? "low accuracy" : gpsState === "error" ? "unavailable" : "acquiring"}</span><span>{wakeLockState === "active" ? "Screen awake" : wakeLockState === "unavailable" ? "Screen wake unavailable" : "Screen wake released"}</span></div>
         <section className="driver-active-heading"><div className="driver-ready"><i/> ACTIVE TRIP</div><h1>On the move</h1><p>{sessionVehicle?.label ?? session.vehicleType} · Started {new Date(session.startedAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</p></section>
         <section className="driver-trip-stats"><article><Clock3 size={18}/><span>DURATION</span><strong>{activeDuration}</strong></article><article><Route size={18}/><span>DISTANCE</span><strong>{formatDistance(session.distanceMeters)}</strong></article></section>
         <DriverActiveMap position={lastFix} path={session.pathCoordinates ?? []} gpsState={gpsState}/>
         <section className="driver-occupancy"><div className="driver-occupancy-label"><span>PASSENGER OCCUPANCY (OPTIONAL)</span><strong>{occupancy ? occupancy[0].toUpperCase()+occupancy.slice(1) : "Not set"}</strong></div><div className="driver-occupancy-options" role="group" aria-label="Passenger occupancy">{([{label:"Not set",value:null},{label:"Empty",value:"empty"},{label:"Half",value:"half"},{label:"Full",value:"full"}] as const).map(({label,value}) => <button key={label} aria-pressed={occupancy === value} className={occupancy === value ? "selected" : ""} onClick={() => { occupancyRef.current = value; setOccupancy(value); }}>{label}</button>)}</div></section>
-        {gpsState === "error" && <button className="driver-sync-link" onClick={() => { stopTracking(); setGpsState("waiting"); setError(""); window.setTimeout(() => setTracking(true), 100); }}><Navigation size={16}/> Retry location access</button>}
+        {gpsState === "error" && <button className="driver-sync-link" onClick={() => { stopTracking(); setGpsState("waiting"); setError(""); window.setTimeout(() => { setTracking(true); void requestWakeLock(); }, 100); }}><Navigation size={16}/> Retry location access</button>}
         <button className="driver-sync-link" onClick={() => {void refreshPending();go("sync");}}><Cloud size={16}/> Sync status <span>{pendingCount} pending</span><ChevronRight size={16}/></button>
         {error && <div className="driver-message" role="alert">{error}</div>}{message && <div className="driver-message" role="status">{message}</div>}
         <button className="driver-end-trip" onClick={() => void endTrip()}>End Trip</button>
