@@ -481,13 +481,17 @@ function App() {
   const [completedTripCount, setCompletedTripCount] = useState<number | null>(null);
   const [completedToday, setCompletedToday] = useState<number | null>(null);
   const [lastCompletedAt, setLastCompletedAt] = useState<string | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   useEffect(() => {
     window.sessionStorage.setItem("intrasense.activeScreen", activeScreen);
   }, [activeScreen]);
   useEffect(() => {
     const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "");
     const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim();
-    if (!api || !demoKey) return;
+    if (!api || !demoKey) {
+      queueMicrotask(() => setOverviewError(!api ? "VITE_API_BASE_URL is missing" : "VITE_DEMO_API_KEY is missing"));
+      return;
+    }
     void fetch(`${api}/api/v1/overview`, {
       headers: { "X-InTraSense-Demo-Key": demoKey },
     })
@@ -503,10 +507,11 @@ function App() {
         setCompletedToday(typeof data.completed_today === "number" ? data.completed_today : null);
         setLastCompletedAt(data.last_completed_trip_at ?? null);
       })
-      .catch(() => {
+      .catch((reason: unknown) => {
         setCompletedTripCount(null);
         setCompletedToday(null);
         setLastCompletedAt(null);
+        setOverviewError(reason instanceof Error ? reason.message : "Overview API request failed");
       });
   }, []);
   const overviewKpis = kpis.map((item, index) =>
@@ -514,9 +519,11 @@ function App() {
       ? {
           ...item,
           label: "Completed Trips",
-          value: completedTripCount === null ? "—" : String(completedTripCount),
-          change: completedTripCount === null ? "pending" : `${completedToday ?? 0} today`,
-          detail: lastCompletedAt
+          value: overviewError ? "!" : completedTripCount === null ? "—" : String(completedTripCount),
+          change: overviewError ? "error" : completedTripCount === null ? "pending" : `${completedToday ?? 0} today`,
+          detail: overviewError
+            ? `API error: ${overviewError}`
+            : lastCompletedAt
             ? `Last completed ${new Date(lastCompletedAt).toLocaleString()} · replayed trips are simulated`
             : "Persisted completed trips from backend · replayed trips are simulated",
         }

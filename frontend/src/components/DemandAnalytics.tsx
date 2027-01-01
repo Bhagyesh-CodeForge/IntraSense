@@ -36,6 +36,7 @@ type Range = '7d' | '30d' | 'custom'
 export default function DemandAnalytics({ apiData = null, loading = false, error }: { apiData?: DemandPipelineResult | null; loading?: boolean; error?: string }) {
   const [fetchedApiData, setFetchedApiData] = useState<DemandPipelineResult | null>(null)
   const [apiStatus, setApiStatus] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading')
+  const [apiError, setApiError] = useState('')
   const [area, setArea] = useState('all')
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeId[]>(initialVehicleTypes)
   const [range, setRange] = useState<Range>('30d')
@@ -66,6 +67,7 @@ export default function DemandAnalytics({ apiData = null, loading = false, error
     const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim()
     if (!api || !demoKey) {
       queueMicrotask(() => setApiStatus('error'))
+      queueMicrotask(() => setApiError(!api ? 'VITE_API_BASE_URL is missing' : 'VITE_DEMO_API_KEY is missing'))
       return
     }
     void fetch(`${api}/api/v1/network/aggregate`, {
@@ -83,9 +85,10 @@ export default function DemandAnalytics({ apiData = null, loading = false, error
         })
         setApiStatus(Array.isArray(data.demand_hourly) && data.demand_hourly.length ? 'ready' : 'empty')
       })
-      .catch(() => {
+      .catch((reason: unknown) => {
         setFetchedApiData(null)
         setApiStatus('error')
+        setApiError(reason instanceof Error ? reason.message : 'Network aggregate request failed')
       })
   }, [apiData])
 
@@ -272,7 +275,7 @@ export default function DemandAnalytics({ apiData = null, loading = false, error
           <p>Explore pickup and drop-off demand patterns across Pune's informal transit network.</p>
           <small>{source.kind === 'demo' ? 'Simulated deterministic demonstration values — not actual passenger counts or validated field observations.' : `${view.syntheticPrototype ? 'Synthetic pipeline prototype · ' : ''}${pipeline.metadata?.demand_semantics ?? view.demandSemantics}`}</small>
         </div>
-        <div className={`da-source-state ${error || apiStatus==='error' ? 'error' : source.kind === 'demo' ? 'demo-source' : ''}`}><Info size={15}/><span>{loading || apiStatus==='loading' ? 'Loading demand analytics…' : error || apiStatus==='error' ? (error ?? 'API demand request failed. Check the local API and demo key.') : source.reason}</span></div>
+        <div className={`da-source-state ${error || apiStatus==='error' ? 'error' : source.kind === 'demo' ? 'demo-source' : ''}`}><Info size={15}/><span>{loading || apiStatus==='loading' ? 'Loading demand analytics…' : error || apiStatus==='error' ? (error ?? (apiError || 'Network aggregate request failed')) : source.reason}</span></div>
       </section>
 
       <section className="lm-filter-bar da-filterbar" aria-label="Demand analytics filters">
@@ -293,7 +296,7 @@ export default function DemandAnalytics({ apiData = null, loading = false, error
             <MobilityMapControls onZoomIn={() => mapRef.current?.zoomIn({ duration: 250 })} onZoomOut={() => mapRef.current?.zoomOut({ duration: 250 })} onReset={recenterMap} onToggle={() => setHeatVisible(value => !value)} togglePressed={heatVisible} toggleLabel="Toggle demand heatmap"/>
             {mapStatus !== 'ready' && <div className={`da-map-status ${mapStatus === 'error' ? 'error' : ''}`} role={mapStatus === 'error' ? 'alert' : 'status'}>{mapStatus === 'error' ? `Geographical map unavailable: ${mapError || 'map tiles could not be loaded'}` : 'Loading geographical map tiles…'}</div>}
             <div className="da-map-legend"><span className="da-eyebrow">Relative event intensity · selected hour</span><div><span>Low</span><i/><span>High</span></div></div>
-            {!view.available && <div className="da-map-empty">{loading || apiStatus==='loading' ? <Activity size={21} className="da-loading-icon"/> : <MapPin size={21}/>}<strong>{loading || apiStatus==='loading' ? 'Loading demand map' : error || apiStatus==='error' ? 'Demand map could not be loaded' : 'Demand map awaiting pipeline results'}</strong><span>{error ?? (apiStatus==='error' ? 'API demand request failed. Check the local API and demo key.' : 'No persisted demand_hourly records are available from the backend.')}</span></div>}
+            {!view.available && <div className="da-map-empty">{loading || apiStatus==='loading' ? <Activity size={21} className="da-loading-icon"/> : <MapPin size={21}/>}<strong>{loading || apiStatus==='loading' ? 'Loading demand map' : error || apiStatus==='error' ? 'Demand map could not be loaded' : 'Demand map awaiting pipeline results'}</strong><span>{error ?? (apiStatus==='error' ? (apiError || 'Network aggregate request failed') : 'No persisted demand_hourly records are available from the backend.')}</span></div>}
             {view.available && view.focusedZones.length === 0 && <div className="da-map-empty"><strong>No events match this hour and filter selection</strong><span>Choose another hour or adjust vehicle and event type.</span></div>}
             <div className="da-map-note">{source.kind === 'demo' ? 'Synthetic demo distribution · not passenger counts' : view.syntheticPrototype ? 'Synthetic event distribution · not confirmed passenger counts' : 'Event distribution · not confirmed passenger boardings'} · © OpenFreeMap</div>
           </div>

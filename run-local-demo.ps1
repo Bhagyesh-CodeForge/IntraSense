@@ -46,7 +46,7 @@ Invoke-Step "Apply migrations to local database only" {
 }
 
 Invoke-Step "Start local FastAPI" {
-    $command = "Set-Location '$repo\backend'; `$env:NEON_POOLED_DATABASE_URL='$localUrl'; `$env:NEON_DIRECT_DATABASE_URL='$localUrl'; uvicorn app.main:app --host 127.0.0.1 --port 8000"
+    $command = "Set-Location '$repo\backend'; `$env:NEON_POOLED_DATABASE_URL='$localUrl'; `$env:NEON_DIRECT_DATABASE_URL='$localUrl'; `$env:DEMO_API_KEY='local-demo-key'; uvicorn app.main:app --host 127.0.0.1 --port 8000"
     Start-Process powershell.exe -ArgumentList "-NoExit", "-Command", $command
 }
 
@@ -56,7 +56,7 @@ Invoke-Step "Start Celery worker with solo pool" {
 }
 
 Invoke-Step "Start Vite frontend" {
-    $command = "Set-Location '$repo\frontend'; npm run dev -- --host 127.0.0.1"
+    $command = "Set-Location '$repo\frontend'; `$env:VITE_API_BASE_URL='http://127.0.0.1:8000'; `$env:VITE_DEMO_API_KEY='local-demo-key'; npm run dev -- --host 0.0.0.0"
     Start-Process powershell.exe -ArgumentList "-NoExit", "-Command", $command
 }
 

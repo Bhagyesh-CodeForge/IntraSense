@@ -47,6 +47,7 @@ export default function RouteExplorer() {
   const [apiRoutes, setApiRoutes] = useState<CandidateRoute[]>([])
   const [apiStops, setApiStops] = useState<Array<{ stop_candidate_id?: string; lat?: number; lon?: number }>>([])
   const [apiStatus, setApiStatus] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading')
+  const [apiError, setApiError] = useState('')
   const mapNode = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const [corridorsVisible, setCorridorsVisible] = useState(true)
@@ -69,6 +70,7 @@ export default function RouteExplorer() {
     const demoKey = (import.meta.env.VITE_DEMO_API_KEY as string | undefined)?.trim()
     if (!api || !demoKey) {
       queueMicrotask(() => setApiStatus('error'))
+      queueMicrotask(() => setApiError(!api ? 'VITE_API_BASE_URL is missing' : 'VITE_DEMO_API_KEY is missing'))
       return
     }
     void fetch(`${api}/api/v1/network/aggregate`, {
@@ -111,10 +113,11 @@ export default function RouteExplorer() {
         setApiStatus(routes.length ? 'ready' : 'empty')
         if (routes[0]) setSelectedId(routes[0].id)
       })
-      .catch(() => {
+      .catch((reason: unknown) => {
         setApiRoutes([])
         setApiStops([])
         setApiStatus('error')
+        setApiError(reason instanceof Error ? reason.message : 'Network aggregate request failed')
       })
   }, [])
 
@@ -214,7 +217,7 @@ export default function RouteExplorer() {
     </section>
     <section className="re-workspace">
       <div className="re-map-card"><div ref={mapNode} className="re-map" role="application" aria-label="Map of synthetic candidate transit corridors in Pune"/><div className="re-map-hud"><strong>{selected ? `${selected.id} · ${selected.name}` : 'No route selected'}</strong><span>ILLUSTRATIVE SAMPLE · NOT VALIDATED</span></div><div className="re-map-legend"><b>Map legend</b><span><i className="re-legend-candidate"/>Candidate corridor</span><span><i className="re-legend-stop"/>Candidate stop cluster</span>{overlay&&<span><i className="re-legend-overlay"/>Illustrative network overlay</span>}</div><MobilityMapControls onZoomIn={()=>mapRef.current?.zoomTo((mapRef.current?.getZoom() ?? 10)+1,{duration:250})} onZoomOut={()=>mapRef.current?.zoomTo((mapRef.current?.getZoom() ?? 10)-1,{duration:250})} onReset={()=>selected&&mapRef.current?.flyTo({center:selected.coordinates[Math.floor(selected.coordinates.length/2)],zoom:12.5,duration:400})} onToggle={()=>setCorridorsVisible(visible=>!visible)} togglePressed={corridorsVisible} toggleLabel="Toggle candidate corridors and stops" /></div>
-      <aside className="re-list"><div className="re-list-heading"><div><span className="re-kicker">API CANDIDATES</span><h2>Discovered corridors</h2></div><span className="re-count">{visibleRoutes.length}</span></div><label className="re-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search route ID or corridor" aria-label="Search route ID or corridor"/></label><div className="re-cards">{visibleRoutes.map(route=><RouteCard key={route.id} route={route} period={period} active={route.id===selected?.id} onClick={()=>setSelectedId(route.id)}/>)}{!visibleRoutes.length&&<div className="re-empty"><strong>{apiStatus==='loading'?'Loading API routes':apiStatus==='error'?'API route request failed':apiStatus==='empty'?'No API routes found':'No routes match'}</strong><span>{apiStatus==='error'?'Check the local API, demo key and network.':'Adjust the area, vehicle type or search.'}</span></div>}</div></aside>
+      <aside className="re-list"><div className="re-list-heading"><div><span className="re-kicker">API CANDIDATES</span><h2>Discovered corridors</h2></div><span className="re-count">{visibleRoutes.length}</span></div><label className="re-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search route ID or corridor" aria-label="Search route ID or corridor"/></label><div className="re-cards">{visibleRoutes.map(route=><RouteCard key={route.id} route={route} period={period} active={route.id===selected?.id} onClick={()=>setSelectedId(route.id)}/>)}{!visibleRoutes.length&&<div className="re-empty" role={apiStatus==='error'?'alert':'status'}><strong>{apiStatus==='loading'?'Loading API routes':apiStatus==='error'?'API route request failed':apiStatus==='empty'?'No API routes found':'No routes match'}</strong><span>{apiStatus==='error'?apiError || 'Network aggregate request failed':'Adjust the area, vehicle type or search.'}</span></div>}</div></aside>
     </section>
     {selected&&<Details route={selected} period={period}/>}
   </div>
