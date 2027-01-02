@@ -4,7 +4,6 @@ import {
   BarChart3,
   Bell,
   CalendarDays,
-  ChevronDown,
   CircleHelp,
   Download,
   FileText,
@@ -21,7 +20,6 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { kpis } from "./data/dashboard";
-import CorridorTable from "./components/CorridorTable";
 import MobilityMap from "./components/maps/MobilityMap";
 import LiveMobility from "./components/LiveMobility";
 import RouteExplorer from "./components/RouteExplorer";
@@ -155,16 +153,6 @@ function Sidebar({
           })}
         </nav>
         <div className="space-y-3 border-t border-slate-100 p-4">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <div className="mb-2 flex justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              <span>Demo data feed</span>
-              <span className="text-teal-700">Sample</span>
-            </div>
-            <div className="flex justify-between text-xs text-slate-700">
-              <span>GPS nodes (sample)</span>
-              <span className="font-mono font-semibold">3,420*</span>
-            </div>
-          </div>
           <div className="flex items-center justify-between px-1">
             <span className="flex items-center gap-2 text-xs font-medium text-slate-600">
               <span className="size-2 rounded-full bg-teal-500" />
@@ -203,7 +191,7 @@ function Header({
   onSearchChange: (value: string) => void;
 }) {
   const dataMode = activeScreen === "overview"
-    ? "MIXED API / SAMPLE"
+    ? "API COUNTS / MAP / INSIGHTS"
     : activeScreen === "route-explorer" || activeScreen === "demand-analytics"
       ? "API + SIMULATED REPLAY"
       : "SAMPLE DATA";
@@ -228,14 +216,6 @@ function Header({
           <span className="hidden rounded bg-teal-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-teal-900 md:inline">
             Demo
           </span>
-        </div>
-        <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 xl:flex">
-          <CalendarDays size={15} className="text-slate-500" />
-          <span className="font-mono text-[11px] text-slate-700">
-            Oct 14 to Oct 20, 2024
-          </span>
-          <span className="text-[10px] text-slate-500">(Last 7D)</span>
-          <ChevronDown size={14} className="text-slate-500" />
         </div>
         <label className="relative hidden max-w-md flex-1 lg:block">
           <Search
@@ -332,9 +312,6 @@ function PageHeading() {
             Urban Mobility Overview
           </span>
         </div>
-        <span className="rounded-full bg-amber-50 px-3 py-1.5 text-[10px] font-semibold text-amber-800">
-          Demonstration data | Not live telemetry
-        </span>
       </div>
       <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-end">
         <div className="max-w-3xl">
@@ -359,43 +336,6 @@ function PageHeading() {
             <span className="size-2 rounded-full bg-teal-200" />
             Live Simulation Mode
           </button>
-        </div>
-      </div>
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-teal-50 text-teal-700">
-            <Activity size={21} />
-          </div>
-          <div>
-            <div className="font-display text-sm font-semibold text-slate-900">
-              Sample spatial observability preview{" "}
-              <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase tracking-wider text-slate-600">
-                Illustrative
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs leading-5 text-slate-600">
-              Example interface data for design review. No connection to vehicle
-              GPS or transit feeds.
-            </p>
-          </div>
-        </div>
-        <div className="flex gap-5 border-t border-slate-100 pt-3 sm:border-0 sm:pt-0">
-          <div>
-            <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-              Data mode
-            </div>
-            <div className="font-mono text-xs font-semibold text-teal-800">
-              Static sample
-            </div>
-          </div>
-          <div>
-            <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-              Refresh
-            </div>
-            <div className="font-mono text-xs font-semibold text-slate-700">
-              Not connected
-            </div>
-          </div>
         </div>
       </div>
     </section>
@@ -528,21 +468,35 @@ function App() {
       .then(setNetworkData)
       .catch((reason: unknown) => setNetworkError(reason instanceof Error ? reason.message : "Network aggregate request failed"));
   }, []);
-  const overviewKpis = kpis.map((item, index) =>
-    index === 3
-      ? {
-          ...item,
-          label: "Completed Trips",
-          value: overviewError ? "!" : completedTripCount === null ? "—" : String(completedTripCount),
-          change: overviewError ? "error" : completedTripCount === null ? "pending" : `${completedToday ?? 0} today`,
-          detail: overviewError
-            ? `API error: ${overviewError}`
-            : lastCompletedAt
-            ? `Last completed ${new Date(lastCompletedAt).toLocaleString()} · replayed trips are simulated`
-            : "Persisted completed trips from backend · replayed trips are simulated",
-        }
-      : item,
-  );
+  const routeCount = networkData?.routes?.length ?? null;
+  const stopCount = networkData?.stops?.length ?? null;
+  const overviewKpis = [
+    {
+      ...kpis[1],
+      label: "Discovered Corridors",
+      value: networkError ? "!" : routeCount === null ? "—" : String(routeCount),
+      change: networkError ? "error" : routeCount === null ? "pending" : "API",
+      detail: networkError ? `API error: ${networkError}` : "Persisted routes from network aggregate API",
+    },
+    {
+      ...kpis[2],
+      label: "Stop Clusters",
+      value: networkError ? "!" : stopCount === null ? "—" : String(stopCount),
+      change: networkError ? "error" : stopCount === null ? "pending" : "API",
+      detail: networkError ? `API error: ${networkError}` : "Persisted stop candidates from network aggregate API",
+    },
+    {
+      ...kpis[3],
+      label: "Completed Trips",
+      value: overviewError ? "!" : completedTripCount === null ? "—" : String(completedTripCount),
+      change: overviewError ? "error" : completedTripCount === null ? "pending" : `${completedToday ?? 0} today`,
+      detail: overviewError
+        ? `API error: ${overviewError}`
+        : lastCompletedAt
+        ? `Last completed ${new Date(lastCompletedAt).toLocaleString()} · replayed trips are simulated`
+        : "Persisted completed trips from backend · replayed trips are simulated",
+    },
+  ];
   if (window.location.pathname === "/") {
     return <LandingPage />;
   }
@@ -569,7 +523,7 @@ function App() {
           <PageHeading />
           <section
             aria-label="Demonstration mobility indicators"
-            className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+            className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
           >
             {overviewKpis.map((item) => (
               <KpiCard key={item.label} item={item} />
@@ -633,13 +587,9 @@ function App() {
               )}
             </div>
           </section>
-          <CorridorTable />
           <footer className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-5 py-4 text-[11px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
             <span className="font-medium text-slate-700">
               INTRASENSE Pune pilot interface preview
-            </span>
-            <span>
-              Demonstration data only | Live telemetry is not connected
             </span>
           </footer>
         </>

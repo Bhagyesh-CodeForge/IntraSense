@@ -21,9 +21,11 @@ export default function StopExplorer() {
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState('')
+  const [mapReady, setMapReady] = useState(false)
   const mapNode = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const popupRef = useRef<Popup | null>(null)
+  const stopsRef = useRef<NetworkStop[]>([])
 
   useEffect(() => {
     const api = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, "")
@@ -41,12 +43,16 @@ export default function StopExplorer() {
   const selected = filtered.find(stop => stop.stop_candidate_id === selectedId) ?? filtered[0]
 
   useEffect(() => {
+    stopsRef.current = stops
+  }, [stops])
+
+  useEffect(() => {
     if (!mapNode.current) return
     const map = new MapLibreMap({ container: mapNode.current, style: 'https://tiles.openfreemap.org/styles/liberty', center: [73.8567,18.5204], zoom: 10.4, attributionControl:false })
     mapRef.current = map
     map.addControl(new AttributionControl({compact:true}), 'bottom-right')
     map.on('load', () => {
-      map.addSource('api-stops', {type:'geojson', data:geoJson(stops)})
+      map.addSource('api-stops', {type:'geojson', data:geoJson(stopsRef.current)})
       map.addLayer({id:'api-stop-points', type:'circle', source:'api-stops', paint:{'circle-radius':7,'circle-color':'#5550d9','circle-stroke-color':'#fff','circle-stroke-width':2}})
       map.on('click','api-stop-points', event => {
         const id = event.features?.[0]?.properties?.id
@@ -55,26 +61,29 @@ export default function StopExplorer() {
         popupRef.current?.remove()
         popupRef.current = new Popup({closeButton:true}).setLngLat(event.lngLat).setText(id).addTo(map)
       })
+      setMapReady(true)
     })
     return () => { popupRef.current?.remove(); map.remove(); mapRef.current=null }
   }, [])
 
   useEffect(() => {
+    if (!mapReady) return
     const source = mapRef.current?.getSource('api-stops') as GeoJSONSource | undefined
     source?.setData(geoJson(filtered))
-  }, [filtered])
+  }, [filtered, mapReady])
 
   return <div className="stop-explorer space-y-4">
     <section className="se-heading"><div><div className="se-title-row"><h1>Stop Explorer</h1><span className="se-badge"><i />API DATA</span></div><p>Persisted stop candidates returned by the network aggregate API.</p></div></section>
     {status==='error' && <div className="se-empty" role="alert"><strong>API stops unavailable</strong>{error}</div>}
     {status==='empty' && <div className="se-empty"><strong>No stops returned by the API</strong></div>}
     {status==='loading' && <div className="se-empty">Loading API stops…</div>}
-    {status==='ready' && <>
-      <section className="se-toolbar"><label className="se-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search stop ID or coordinates" aria-label="Search stop ID or coordinates"/></label></section>
-      <section className="se-kpis"><Kpi label="API STOP CANDIDATES" value={filtered.length.toLocaleString()} note="stop_candidate_id rows"/><Kpi label="TOTAL EVENT COUNT" value={filtered.reduce((sum,s)=>sum+(s.event_count ?? 0),0).toLocaleString()} note="event_count"/><Kpi label="MEDIAN DWELL" value={filtered.length ? `${Math.round(filtered.reduce((sum,s)=>sum+(s.median_dwell_seconds ?? 0),0)/filtered.length)} sec` : '—'} note="median_dwell_seconds average"/></section>
-      <section className="se-main-grid"><div className="se-card se-map-card"><div ref={mapNode} className="se-map" role="application" aria-label="API stop map"/><div className="se-map-hud"><strong>{selected?.stop_candidate_id ?? 'No stop selected'}</strong><span>API STOP CANDIDATE</span></div></div><aside className="se-card se-detail">{selected ? <><span className="se-eyebrow">SELECTED API STOP</span><h2>{selected.stop_candidate_id ?? 'Unnamed stop'}</h2><div className="se-detail-grid"><Metric label="Latitude" value={selected.lat?.toFixed(6) ?? '—'}/><Metric label="Longitude" value={selected.lon?.toFixed(6) ?? '—'}/><Metric label="Event count" value={selected.event_count?.toLocaleString() ?? '—'}/><Metric label="Median dwell" value={selected.median_dwell_seconds === undefined ? '—' : `${selected.median_dwell_seconds} sec`}/></div></> : <div className="se-empty">No stop selected.</div>}</aside></section>
-      <section className="se-card overflow-hidden"><table className="se-table"><thead><tr><th>Stop ID</th><th>Latitude</th><th>Longitude</th><th>Event count</th><th>Median dwell</th></tr></thead><tbody>{filtered.map((stop,index)=><tr key={stop.stop_candidate_id ?? index} onClick={()=>setSelectedId(stop.stop_candidate_id ?? '')}><td>{stop.stop_candidate_id ?? '—'}</td><td>{stop.lat?.toFixed(6) ?? '—'}</td><td>{stop.lon?.toFixed(6) ?? '—'}</td><td>{stop.event_count?.toLocaleString() ?? '—'}</td><td>{stop.median_dwell_seconds === undefined ? '—' : `${stop.median_dwell_seconds} sec`}</td></tr>)}</tbody></table></section>
-    </>}
+    {status==='ready' && <section className="se-toolbar"><label className="se-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search stop ID or coordinates" aria-label="Search stop ID or coordinates"/></label></section>}
+    {status==='ready' && <section className="se-kpis"><Kpi label="API STOP CANDIDATES" value={filtered.length.toLocaleString()} note="stop_candidate_id rows"/><Kpi label="TOTAL EVENT COUNT" value={filtered.reduce((sum,s)=>sum+(s.event_count ?? 0),0).toLocaleString()} note="event_count"/><Kpi label="MEDIAN DWELL" value={filtered.length ? `${Math.round(filtered.reduce((sum,s)=>sum+(s.median_dwell_seconds ?? 0),0)/filtered.length)} sec` : '—'} note="median_dwell_seconds average"/></section>}
+    <section className="se-main-grid">
+      <div className="se-card se-map-card"><div ref={mapNode} className="se-map" role="application" aria-label="API stop map"/><div className="se-map-hud"><strong>{selected?.stop_candidate_id ?? 'No stop selected'}</strong><span>API STOP CANDIDATE</span></div></div>
+      <aside className="se-card se-detail">{status==='ready' && selected ? <><span className="se-eyebrow">SELECTED API STOP</span><h2>{selected.stop_candidate_id ?? 'Unnamed stop'}</h2><div className="se-detail-grid"><Metric label="Latitude" value={selected.lat?.toFixed(6) ?? '—'}/><Metric label="Longitude" value={selected.lon?.toFixed(6) ?? '—'}/><Metric label="Event count" value={selected.event_count?.toLocaleString() ?? '—'}/><Metric label="Median dwell" value={selected.median_dwell_seconds === undefined ? '—' : `${selected.median_dwell_seconds} sec`}/></div></> : <div className="se-empty"><strong>{status==='loading'?'Loading API stops':status==='error'?error:'No stops returned'}</strong></div>}</aside>
+    </section>
+    {status==='ready' && <section className="se-card overflow-hidden"><table className="se-table"><thead><tr><th>Stop ID</th><th>Latitude</th><th>Longitude</th><th>Event count</th><th>Median dwell</th></tr></thead><tbody>{filtered.map((stop,index)=><tr key={stop.stop_candidate_id ?? index} onClick={()=>setSelectedId(stop.stop_candidate_id ?? '')}><td>{stop.stop_candidate_id ?? '—'}</td><td>{stop.lat?.toFixed(6) ?? '—'}</td><td>{stop.lon?.toFixed(6) ?? '—'}</td><td>{stop.event_count?.toLocaleString() ?? '—'}</td><td>{stop.median_dwell_seconds === undefined ? '—' : `${stop.median_dwell_seconds} sec`}</td></tr>)}</tbody></table></section>}
   </div>
 }
 

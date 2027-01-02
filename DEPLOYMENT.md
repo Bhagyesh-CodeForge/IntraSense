@@ -55,7 +55,7 @@ The API must use the Railway public Redis URL, not `127.0.0.1`.
 5. Set the Start Command to:
 
 ```text
-celery -A app.core.tasks.celery_app worker --loglevel=info
+celery -A app.core.tasks.celery_app worker --loglevel=info --concurrency=1
 ```
 
 6. Add the worker environment variables below.
