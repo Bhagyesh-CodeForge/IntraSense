@@ -53,7 +53,7 @@ def validate_and_clean(pings: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Missing required ping columns: {missing}")
     df = pings.copy()
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], format="ISO8601", utc=True, errors="coerce")
     for c in ["lat", "lon", "speed_kmh"]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
     if "accuracy_m" not in df:

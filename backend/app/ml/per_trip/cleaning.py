@@ -27,7 +27,7 @@ def clean_pings(raw, cfg):
     """raw columns: ts, lat, lon, speed (m/s, optional), accuracy (m, optional),
     occupancy (0 empty / 1 half / 2 full, optional)."""
     df = raw.copy()
-    df["ts"] = pd.to_datetime(df["ts"], utc=True)
+    df["ts"] = pd.to_datetime(df["ts"], format="ISO8601", utc=True)
     df = df.dropna(subset=["ts", "lat", "lon"]).sort_values("ts")
     df = df.drop_duplicates("ts")
     if "accuracy" in df.columns:
