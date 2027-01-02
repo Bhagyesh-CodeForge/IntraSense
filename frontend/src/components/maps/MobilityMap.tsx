@@ -90,7 +90,7 @@ export default function MobilityMap({ routes, stops, loading, error }: Props) {
       </div>
     </div>
     <div ref={mapFrame} className="relative h-[360px] w-full bg-slate-900 sm:h-[480px] lg:h-[580px]">
-      <div ref={mapElement} className="absolute inset-0" role="application" aria-label="API route and stop map" />
+      <div ref={mapElement} className="h-full w-full" role="application" aria-label="API route and stop map" />
       {loading && <div className="absolute inset-0 grid place-items-center bg-slate-950/70 text-xs text-white">Loading API routes and stops…</div>}
       {error && <div className="absolute inset-0 grid place-items-center bg-slate-950/85 p-6 text-center text-xs text-red-200" role="alert">API error: {error}</div>}
       {!loading && !error && !routes.length && !stops.length && <div className="absolute inset-0 grid place-items-center bg-slate-950/70 text-xs text-white">No routes or stops returned by the API.</div>}
